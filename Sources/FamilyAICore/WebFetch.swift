@@ -166,7 +166,7 @@ public enum WebFetch {
         s = decode(s)
         // Leerzeichen und Zeilenumbrüche vereinheitlichen
         let lines = s.components(separatedBy: "\n").map {
-            $0.replacingOccurrences(of: "[ \\t\\u{00A0}]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            $0.replacingOccurrences(of: "[ \\t\u{00A0}]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
         }
         var out: [String] = []
         for l in lines { if l.isEmpty { if out.last != "" { out.append("") } } else { out.append(l) } }
