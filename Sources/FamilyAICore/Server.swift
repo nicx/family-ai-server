@@ -760,6 +760,35 @@ public final class FamilyServer: Sendable {
             guard try await canRead(viewer: s.user, ownerId: kid), kid != s.user.id else { throw APIError.forbidden }
             return HTTP.encodable(try await store.chats(userId: kid))
         }
+        // Kennzahlen (ohne Chatinhalte) für die Eltern-Übersicht – nur solange die Elternansicht für das Kind an ist.
+        api.get("family/children/:id/overview") { [self] request, context in
+            let s = try await session(request)
+            let kid = try context.parameters.require("id")
+            guard try await canRead(viewer: s.user, ownerId: kid), kid != s.user.id else { throw APIError.forbidden }
+            let days = Int(request.uri.queryParameters.get("days") ?? "") ?? 7
+            return HTTP.encodable(try await ParentOverview.overview(store: store, userId: kid, days: days))
+        }
+        // KI-Wochenbericht: schickt gekürzte Chatauszüge des Kindes (wie normale Chats, ZDR) mit dem Schlüssel des Elternteils an das Modell.
+        api.post("family/children/:id/report") { [self] request, context in
+            let s = try await session(request)
+            let kid = try context.parameters.require("id")
+            guard try await canRead(viewer: s.user, ownerId: kid), kid != s.user.id else { throw APIError.forbidden }
+            guard let key = keys.get(s.user.id), !key.isEmpty else { throw APIError.bad("Für dich ist noch kein OpenRouter-Schlüssel hinterlegt.") }
+            if await limiter.isBlocked(["report:" + s.user.id]) { throw APIError(.tooManyRequests, "Bitte warte kurz, bevor du den nächsten Bericht erstellst.") }
+            await limiter.fail(["report:" + s.user.id])
+            let o = try await HTTP.object(request)
+            let days = min(30, max(1, (o["days"] as? Int) ?? 7))
+            guard let kidUser = try await store.user(id: kid) else { throw APIError.notFound }
+            let first = ChatEngine.firstName(kidUser.displayName)
+            let transcript = try await ParentOverview.transcript(store: store, userId: kid, firstName: first, days: days)
+            guard !transcript.isEmpty else { return HTTP.json(["report": "In den letzten \(days) Tagen gab es keine Chats."]) }
+            let settings = try await store.settings()
+            let model = (!settings.escalationModel.isEmpty && settings.escalationModel != "off") ? settings.escalationModel : settings.defaultModel
+            let text = try await router.complete(key: key, model: model,
+                messages: [["role": "system", "content": ParentOverview.reportPrompt(firstName: first, days: days)], ["role": "user", "content": transcript]],
+                maxTokens: 1200, user: ChatEngine.pseudonym(s.user.id))
+            return HTTP.json(["report": text.trimmingCharacters(in: .whitespacesAndNewlines), "model": model])
+        }
         // Read-only view of a child's memory — only while parental view is on for that child.
         api.get("family/children/:id/memories") { [self] request, context in
             let s = try await session(request)

@@ -588,6 +588,43 @@ async function openChat(id) {
   updateCodeBtn();
 }
 
+// Eltern-Übersicht: Kennzahlen ohne Chatinhalte + KI-Wochenbericht (auf Knopfdruck)
+function kidOverview(kidId) {
+  let days = 7;
+  const box = h("div", { class: "card ov" });
+  const body = h("div", {});
+  const report = h("div", { class: "ov-report" });
+  const seg = (n) => h("button", { class: "btn" + (days === n ? " primary" : ""), onclick: () => { days = n; load(); } }, t("ovLastDays", { n }));
+  async function load() {
+    body.replaceChildren(h("p", { class: "hint" }, "…"));
+    const o = await api("GET", `family/children/${kidId}/overview?days=${days}`).catch(() => null);
+    if (!o) { body.replaceChildren(h("p", { class: "error-text" }, t("error"))); return; }
+    const max = Math.max(1, ...o.perDay.map((d) => d.messages));
+    const models = Object.entries(o.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m.split("/").pop()} · ${n}`).join("  ·  ");
+    body.replaceChildren(
+      h("div", { class: "ov-seg" }, seg(7), seg(30)),
+      h("div", { class: "ov-stats" },
+        [[o.questions, t("ovQuestions")], [o.chats, t("ovChats")], [`${o.activeDays}/${o.days}`, t("ovActive")], [`${fmtMoney(o.cost)} $`, t("ovCost")]]
+          .map(([v, l]) => h("div", { class: "ov-stat" }, h("div", { class: "ov-num" }, String(v)), h("div", { class: "hint" }, l)))),
+      o.questions ? h("div", { class: "ov-bars", title: t("ovQuestions") }, o.perDay.map((d) =>
+        h("div", { class: "ov-bar", title: `${d.date}: ${d.messages}`, style: `height:${Math.max(3, Math.round((d.messages / max) * 100))}%` + (d.messages ? "" : ";opacity:.25") }))) : h("p", { class: "hint" }, t("ovNone")),
+      models ? h("div", { class: "hint", style: "margin-top:8px" }, `${t("ovModels")}: ${models}`) : null);
+  }
+  const btn = h("button", { class: "btn", onclick: async () => {
+    btn.disabled = true; btn.textContent = t("ovWorking");
+    report.replaceChildren();
+    try {
+      const r = await api("POST", `family/children/${kidId}/report`, { days });
+      const md = h("div", { class: "md" }); md.innerHTML = renderMarkdown(r.report);
+      report.replaceChildren(md, h("p", { class: "hint" }, t("ovReportNote")));
+    } catch (e) { report.replaceChildren(h("p", { class: "error-text" }, String(e.message || e))); }
+    btn.disabled = false; btn.textContent = t("ovReport");
+  } }, t("ovReport"));
+  box.append(h("h3", { style: "margin: 0 0 10px" }, t("ovTitle")), body, h("div", { style: "margin-top:12px" }, btn), report);
+  load();
+  return box;
+}
+
 async function openKid(kidId) {
   if (!S.kids?.some((k) => k.id === kidId)) await loadKids(); // direct load: sidebar may not be filled yet
   const kid = S.kids.find((k) => k.id === kidId);
@@ -601,6 +638,8 @@ async function openKid(kidId) {
   updateCodeBtn();
   els.inner.replaceChildren(h("div", { style: "padding: 8px 0" },
     h("h2", { style: "margin: 0 0 12px" }, kid?.displayName),
+    kidOverview(kidId),
+    h("h3", { style: "margin: 20px 0 8px" }, t("ovChats")),
     chats.length ? chats.map((c) => h("a", { class: "chat-item", href: `#/c/${c.id}` }, h("span", { class: "title" }, c.title),
       h("span", { class: "hint" }, new Date(c.updatedAt * 1000).toLocaleDateString()))) : h("p", { class: "hint" }, "–"),
     h("h3", { style: "margin: 24px 0 8px" }, t("memory")),
