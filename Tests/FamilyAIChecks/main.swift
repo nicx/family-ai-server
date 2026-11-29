@@ -38,6 +38,7 @@ struct FamilyAICoreTests {
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         await t.testRunnerHubRoundtrip()
         t.testRunnerDescribeNewTools()
+        t.testDocumentFactory()
         await t.testRunnerApprovalInChat()
         await t.testStreaming()
         print("\(checks) Prüfungen, \(failures) Fehler")
@@ -360,6 +361,70 @@ struct FamilyAICoreTests {
         // Older settings (incl. the removed "catalog" key) decode with the defaults.
         let old = try! JSONDecoder().decode(GlobalSettings.self, from: Data(#"{"aiName":"Nova","catalog":[]}"#.utf8))
         check(old.aiName == "Nova" && old.smtpSecurity == "none" && old.defaultModel == s.defaultModel, "old settings decode")
+    }
+
+    static let sampleMarkdown = """
+    # Physik KA 1 – Lernzettel
+
+    Das ist ein **wichtiger** Absatz mit *Kursiv* und `Code`. Umlaute: ä ö ü Ä Ö Ü ß € – „Zitat“.
+
+    ## Begriffe
+
+    - Beobachtung
+      - Unterpunkt mit **Fett**
+    - Hypothese
+
+    1. Erster Schritt
+    2. Zweiter Schritt
+
+    1. Neue Liste
+    2. Noch ein Punkt
+
+    | Größe | Zeichen | Einheit |
+    |---|---|---|
+    | Frequenz | f | Hz |
+    | Zeit | t | s |
+    | Wert | 3,5 | =B2*2 |
+
+    ---
+
+    ## Zweite Folie
+
+    Ein Satz.
+    """
+
+    func testDocumentFactory() {
+        for fmt in DocumentFactory.formats {
+            do {
+                let out = try DocumentFactory.make(format: fmt, title: "Test", content: Self.sampleMarkdown)
+                check(out.data.count > 20, "\(fmt) nicht leer")
+                if ["docx", "xlsx", "pptx"].contains(fmt) {
+                    check(out.data.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]), "\(fmt) ist ein ZIP")
+                    check(out.data.suffix(22).prefix(4) == Data([0x50, 0x4B, 0x05, 0x06]), "\(fmt) hat ein ZIP-Ende")
+                }
+                if fmt == "pdf" {
+                    check(String(decoding: out.data.prefix(8), as: UTF8.self).hasPrefix("%PDF-1.4"), "pdf Kopf")
+                    check(String(decoding: out.data.suffix(8), as: UTF8.self).contains("%%EOF"), "pdf Ende")
+                }
+                if let dir = ProcessInfo.processInfo.environment["FAMILY_AI_DOC_OUT"] {
+                    try? out.data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("test.\(out.ext)"))
+                    if fmt == "pptx", let o2 = try? DocumentFactory.make(format: "pptx", title: "T", content: "## Wichtige Begriffe\n\n- Beobachtung: etwas **genau** ansehen\n  - Unterpunkt\n- Hypothese\n1. Eins\n2. Zwei\n\n| A | B |\n|---|---|\n| 1 | 2 |\n") {
+                        try? o2.data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("slide2.pptx"))
+                    }
+                }
+            } catch { check(false, "\(fmt): \(error)") }
+        }
+        check((try? DocumentFactory.make(format: "exe", title: "", content: "x")) == nil, "unbekanntes Format wird abgelehnt")
+        check((try? DocumentFactory.make(format: "docx", title: "", content: "  ")) == nil, "leerer Inhalt wird abgelehnt")
+        check(!DocumentFactory.fileName("../../etc/passwd", title: "", ext: "docx").contains("/"), "kein Pfad im Dateinamen")
+        XCTAssertEqual(Markdown.plain(Markdown.inline("2*3 und **fett**")), "2*3 und fett")
+        XCTAssertEqual(Markdown.plain(Markdown.inline("a *b* c")), "a b c")
+        check(!DocumentFactory.fileName("a/b\\c:d", title: "", ext: "pdf").contains("/"), "keine Pfadtrenner im Dateinamen")
+        XCTAssertEqual(DocumentFactory.fileName("Plan.docx", title: "", ext: "docx"), "Plan.docx")
+        XCTAssertEqual(ZipWriter.crc32(Data("123456789".utf8)), 0xCBF43926)
+        XCTAssertEqual(XlsxWriter.col(0), "A"); XCTAssertEqual(XlsxWriter.col(26), "AA")
+        XCTAssertEqual(XlsxWriter.number("3,5"), 3.5); XCTAssertEqual(XlsxWriter.number("1.250,75"), 1250.75)
+        XCTAssertNil(XlsxWriter.number("0123")); XCTAssertNil(XlsxWriter.number("abc"))
     }
 
     func testDataURL() {

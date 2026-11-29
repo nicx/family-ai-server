@@ -37,6 +37,7 @@ public enum ChatEvent: Sendable {
     case text(String)
     case status(String)
     case image(fileId: String)
+    case file(fileId: String, name: String, mime: String)
     case approval(id: String, tool: String, title: String, text: String)
     case source(Source)
     case done(Message)
@@ -47,6 +48,7 @@ public enum ChatEvent: Sendable {
         case .text(let s): return ["t": "text", "v": s]
         case .status(let s): return ["t": "status", "v": s]
         case .image(let id): return ["t": "image", "fileId": id]
+        case .file(let id, let name, let mime): return ["t": "file", "fileId": id, "name": name, "mime": mime]
         case .approval(let id, let tool, let title, let text): return ["t": "approval", "id": id, "tool": tool, "title": title, "text": text]
         case .source(let s): return ["t": "source", "url": s.url, "title": s.title ?? ""]
         case .done(let m): return ["t": "done", "message": (try? JSONSerialization.jsonObject(with: jsonEncoder.encode(m))) ?? [:]]
@@ -118,6 +120,7 @@ public final class ChatEngine: Sendable {
         if user.profile.images {
             lines.append("Wenn die Person ein Bild möchte, nutze das Werkzeug `generate_image` mit einer ausführlichen englischen Bildbeschreibung.")
         }
+        lines.append("Wenn die Person ein Dokument, eine Tabelle, Präsentation oder PDF möchte (Word, Excel, PowerPoint, Lernzettel, Referat), erzeuge die Datei mit dem Werkzeug `create_document`. Das geschieht auf dem Server und braucht keine Programme auf dem Computer der Person: Schreibe niemals Python-, Java- oder andere Programme, um Dokumente zu erzeugen. Die Datei erscheint als Download im Chat.")
         if hasDocs {
             lines.append("Die Person hat Dokumente hochgeladen. Nutze `search_documents`, wenn eine Frage sich auf ihre Dokumente beziehen könnte.")
         }
@@ -153,6 +156,11 @@ public final class ChatEngine: Sendable {
                         ["prompt": ["type": "string", "description": "Ausführliche Bildbeschreibung, am besten auf Englisch"],
                          "aspect_ratio": ["type": "string", "description": "Optional, z.B. 1:1, 16:9, 9:16"]], ["prompt"]))
         }
+        t.append(fn("create_document", "Erzeugt eine Datei (docx, xlsx, pptx, pdf, csv, txt, md) auf dem Server und zeigt sie als Download im Chat. Der Inhalt wird als Markdown geschrieben: # Überschrift (1–3 Ebenen), Absätze, **fett**, *kursiv*, - Aufzählung (eingerückt = Unterpunkt), 1. Nummerierung, | Tabellen | mit | Kopfzeile |, --- Trennlinie, <pagebreak> Seitenumbruch. xlsx: jede Markdown-Tabelle wird ein Tabellenblatt (der Name steht in der Überschrift davor), Zellen mit = am Anfang sind Formeln (z. B. =SUM(B2:B5)), Zahlen werden als Zahlen gespeichert. pptx: jede Überschrift der Ebene 1 oder 2 beginnt eine neue Folie, darunter Stichpunkte oder Tabellen; die erste Folie mit nur einem Absatz wird zur Titelfolie.",
+                    ["format": ["type": "string", "enum": DocumentFactory.formats, "description": "Dateiformat"],
+                     "title": ["type": "string", "description": "Titel des Dokuments"],
+                     "filename": ["type": "string", "description": "Dateiname ohne Endung, optional"],
+                     "content": ["type": "string", "description": "Inhalt als Markdown"]], ["format", "content"]))
         if user.profile.memory {
             t.append(fn("remember", "Speichert einen dauerhaften Fakt über die Person im Gedächtnis.",
                         ["fact": ["type": "string", "description": "Kurzer Fakt in einem Satz"]], ["fact"]))
@@ -367,6 +375,17 @@ public final class ChatEngine: Sendable {
                 await emit(.image(fileId: rec.id))
                 let hint = codeDevice != nil ? " Mit save_image kannst du es im Arbeitsordner speichern (Bild-ID: \(rec.id))." : ""
                 return "Das Bild wurde erzeugt und der Person angezeigt. Beschreibe es nicht erneut ausführlich." + hint
+            case "create_document":
+                let format = (args["format"] as? String) ?? ""
+                let title = ((args["title"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                let content = (args["content"] as? String) ?? ""
+                await emit(.status("Erstelle Dokument …"))
+                let out = try DocumentFactory.make(format: format, title: title, content: content)
+                let name = DocumentFactory.fileName((args["filename"] as? String) ?? "", title: title, ext: out.ext)
+                let rec = try await store.saveFile(userId: user.id, name: name, mime: out.mime, kind: "generated", data: out.data)
+                attachments.append(Attachment(fileId: rec.id, name: rec.name, mime: out.mime, kind: "document-out"))
+                await emit(.file(fileId: rec.id, name: rec.name, mime: out.mime))
+                return "Die Datei „\(rec.name)“ wurde erzeugt und der Person als Download angezeigt. Wiederhole den Inhalt nicht; sag nur kurz, was in der Datei steht."
             case "save_image":
                 guard let dev = codeDevice else { return "Kein Gerät verbunden." }
                 let path = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespaces)

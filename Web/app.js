@@ -748,6 +748,7 @@ async function stream(path, body, { voice = false } = {}) {
           case "text": live.content += ev.v; renderLive(); break;
           case "status": statusEl.append(h("div", { class: "status-line" }, ev.v)); scrollDown(); break;
           case "image": attEl.append(attachmentsEl([{ fileId: ev.fileId, kind: "generated", name: "" }])); scrollDown(); break;
+          case "file": attEl.append(attachmentsEl([{ fileId: ev.fileId, kind: "document-out", name: ev.name }])); scrollDown(); break;
           case "approval": statusEl.append(approvalCard(ev)); scrollDown(true); break;
           case "source": live.sources.push(ev); break;
           case "error": statusEl.append(h("div", { class: "error-text" }, ev.v)); break;
