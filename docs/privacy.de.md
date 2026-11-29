@@ -17,6 +17,9 @@ Alles andere bleibt lokal auf dem Server: Konten und Passwörter, Passkeys, alle
 | Websuche | die vom Modell formulierte Suchanfrage |
 | Bilder, Vorlesen, Diktieren | Bild-Prompt, vorzulesender Text bzw. die Sprachaufnahme |
 | Chat-Titel | die erste Nachricht des Chats |
+| Links lesen (`fetch_url`) | der **Server** lädt die öffentliche Seite selbst (interne Adressen sind gesperrt); der Seitentext geht dann als Teil des Chats an das Modell |
+| Dateien über den Runner lesen | liest die KI ein PDF, Word, Excel, PowerPoint oder Bild aus dem Arbeitsordner, geht dessen Text oder Bild als Teil des Chats an das Modell |
+| Wochenbericht für Eltern | nur auf Knopfdruck eines Elternteils: gekürzte Auszüge aus den Chats des Kindes der letzten Tage (nur Vorname), gesendet mit dem Schlüssel des **Elternteils** |
 
 **Nicht** gesendet werden: Nachname und Familienname, Passwörter, Mail-Adressen, Konto- und Verwaltungsdaten, die Chats anderer Personen und die Sicherungen.
 

@@ -17,6 +17,9 @@ Everything else stays local on the server: accounts and passwords, passkeys, all
 | Web search | the search query written by the model |
 | Images, read-aloud, dictation | the image prompt, the text to read aloud, or the voice recording |
 | Chat titles | the first message of the chat |
+| Reading links (`fetch_url`) | the **server** fetches the public page itself (internal addresses are blocked); the page text then goes to the model as part of the chat |
+| Files read through the runner | when the AI reads a PDF, Word, Excel, PowerPoint or image from the workspace, its text or image goes to the model as part of the chat |
+| Parent weekly report | on a parent's click only: shortened excerpts of the child's chats of the last days (first name only), sent with the **parent's** key |
 
 **Not** sent: surname and family name, passwords, e-mail addresses, account and admin data, other people's chats and the backups.
 

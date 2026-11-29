@@ -29,11 +29,12 @@ Established self-hosted chat front ends such as [Open WebUI](https://github.com/
 - **Chat** with streaming, Markdown, code, history and search; rename or delete chats via right-click (long-press on touch).
 - **Models, simply managed** – a family default model and a family escalation model, plus extra models per person on top. People with only the default model get no model picker at all (ideal for children); admins see every model.
 - **“Stronger answer” button** – re-answers one question with a stronger model (family-wide setting, per person: family default, off, or a specific model) without changing the chat model.
-- **Create images**, **understand images & files** (photo of a worksheet, PDF, Word, text).
+- **Create images**, **understand images & files** (photo of a worksheet, PDF, Word, Excel, PowerPoint, text).
+- **Create documents** (Word, Excel, PowerPoint, PDF, CSV, HTML, calendar, charts) on the server, with preview and download; **read links**, a built-in **calculator**, and an optional **learning mode** (tutor style: hints, quizzes, flashcards; on for children by default).
 - **Voice**: dictation, read-aloud and hands-free voice chat.
 - **Web search** with sources, **memory** per person, **search your documents**.
-- **Costs under control**: one OpenRouter key per person with a limit; everyone sees their own usage as a small ring in the sidebar (percent only, no amounts) and the server mails at 80 % / 100 % (SMTP with STARTTLS/TLS and login, or a local relay).
-- **Parental view** per child (chats and memory, read-only); whether the child sees a notice is configurable.
+- **Costs under control**: one OpenRouter key per person with a limit; adults see their own usage as a small ring in the sidebar (percent only, no amounts); children see neither costs nor the ring, only the block when the limit is reached and the server mails at 80 % / 100 % (SMTP with STARTTLS/TLS and login, or a local relay).
+- **Parental view** per child (chats and memory, read-only), with an **overview** (questions, chats, active days, cost, models per day – no chat content) and an on-demand AI **weekly report**; whether the child sees a notice is configurable.
 - **Coding on your own computer** (Family AI Runner): the AI reads and writes files in *one* folder and runs commands there. Every command and every file write is confirmed (popup on the computer, optionally in the chat). Runs as a small menu-bar app (macOS) or taskbar app (Windows); the AI can also save pictures from the chat into the folder.
 - **Privacy by design**: only what an answer needs leaves the server – first name only, a pseudonymous ID, “no retention” (ZDR) requested in every request, web search through the model provider. [What is sent, and the OpenRouter settings to make as family admin →](docs/privacy.md)
 - **Secure by default**: HTTPS via a reverse proxy, passkeys, lockout after failed logins, CSRF protection, strict Content Security Policy, admin area optionally restricted to the home network.
@@ -84,6 +85,8 @@ If your keys use guardrails with model lists, also allow the models for images, 
 ### Backups
 
 The menu bar app backs up the data folder daily at 3 a.m. (14 copies kept, folder configurable). Network drives under `/Volumes` are only written to while they are mounted; otherwise the backup is skipped and retried within the hour.
+
+**Restore:** quit the app, then `./Scripts/restore-backup.sh "<backup folder>"`. It checks the backup first and keeps the old data folder next to it (`data.before-restore-…`). The OpenRouter keys live in the macOS Keychain and are **not** part of the backup – after restoring on another Mac, enter them again under *Admin → People*.
 
 ## Family AI Runner (coding)
 

@@ -29,11 +29,12 @@ Etablierte selbst gehostete Chat-Oberflächen wie [Open WebUI](https://github.co
 - **Chat** mit Streaming, Markdown, Code, Verlauf und Suche; Chats per Rechtsklick (am Handy langes Drücken) umbenennen oder löschen.
 - **Modelle einfach verwaltet** – ein Standardmodell und ein Eskalationsmodell der Familie, dazu pro Person zusätzliche Modelle. Wer nur das Standardmodell hat, bekommt gar keine Modellauswahl (ideal für Kinder); Admins sehen alle Modelle.
 - **Knopf „Stärker antworten“** – beantwortet eine Frage einmal mit einem stärkeren Modell (Familien-Vorgabe, pro Person: Familienstandard, aus oder ein bestimmtes Modell), ohne das Chat-Modell zu ändern.
-- **Bilder erzeugen**, **Bilder & Dateien verstehen** (Foto vom Arbeitsblatt, PDF, Word, Text).
+- **Bilder erzeugen**, **Bilder & Dateien verstehen** (Foto vom Arbeitsblatt, PDF, Word, Excel, PowerPoint, Text).
+- **Dokumente erstellen** (Word, Excel, PowerPoint, PDF, CSV, HTML, Kalender, Diagramme) auf dem Server, mit Vorschau und Download; **Links lesen**, ein eingebauter **Rechner** und ein optionaler **Lernmodus** (Nachhilfe-Stil: Tipps, Quiz, Karteikarten; für Kinder standardmäßig an).
 - **Sprache**: Diktieren, Vorlesen und Sprachchat (freihändig).
 - **Websuche** mit Quellen, **Gedächtnis** pro Person, **Dokumente** durchsuchen.
-- **Kosten unter Kontrolle**: ein OpenRouter-Schlüssel pro Person mit Limit; alle sehen ihren Verbrauch als kleinen Ring in der Seitenleiste (nur Prozent, keine Beträge) und der Server mailt bei 80 %/100 % (SMTP mit STARTTLS/TLS und Anmeldung oder lokales Relay).
-- **Eltern-Einsicht** pro Kind (Chats und Gedächtnis, nur lesend); ob das Kind einen Hinweis sieht, ist einstellbar.
+- **Kosten unter Kontrolle**: ein OpenRouter-Schlüssel pro Person mit Limit; Erwachsene sehen ihren Verbrauch als kleinen Ring in der Seitenleiste (nur Prozent, keine Beträge); Kinder sehen weder Kosten noch den Ring, nur die Sperre, wenn das Limit erreicht ist und der Server mailt bei 80 %/100 % (SMTP mit STARTTLS/TLS und Anmeldung oder lokales Relay).
+- **Eltern-Einsicht** pro Kind (Chats und Gedächtnis, nur lesend), mit einer **Übersicht** (Fragen, Chats, aktive Tage, Kosten, Modelle pro Tag – ohne Chatinhalte) und einem **Wochenbericht** der KI auf Knopfdruck; ob das Kind einen Hinweis sieht, ist einstellbar.
 - **Programmieren auf dem eigenen Computer** (Family AI Runner): die KI liest und schreibt Dateien in *einem* Ordner und führt dort Befehle aus. Jeder Befehl und jedes Schreiben von Dateien wird bestätigt (Popup am Computer, optional im Chat). Läuft als kleine Menüleisten-App (macOS) bzw. Taskleisten-App (Windows); die KI kann auch Bilder aus dem Chat im Ordner speichern.
 - **Datenschutz von Anfang an**: nur das Nötige verlässt den Server – nur der Vorname, eine pseudonyme Kennung, „keine Speicherung“ (ZDR) in jeder Anfrage, Websuche über den Modellanbieter. [Was gesendet wird und welche OpenRouter-Einstellungen du als Familien-Admin setzen solltest →](docs/privacy.de.md)
 - **Sicher by default**: HTTPS über einen Reverse Proxy, Passkeys, Sperre nach Fehlversuchen, CSRF-Schutz, strenge Content-Security-Policy, Admin-Bereich optional nur aus dem Heimnetz.
@@ -84,6 +85,8 @@ Wenn eure Schlüssel Guardrails mit Modell-Listen haben, müssen dort auch die M
 ### Sicherung
 
 Die Menüleisten-App sichert den Datenordner täglich um 3 Uhr (14 Stände, Ordner einstellbar). Netzlaufwerke unter `/Volumes` werden nur beschrieben, wenn sie eingehängt sind; sonst wird die Sicherung übersprungen und innerhalb der Stunde erneut versucht.
+
+**Wiederherstellen:** App beenden, dann `./Scripts/restore-backup.sh "<Sicherungsordner>"`. Das Skript prüft die Sicherung zuerst und hebt den alten Datenordner daneben auf (`data.before-restore-…`). Die OpenRouter-Schlüssel liegen im macOS-Schlüsselbund und sind **nicht** Teil der Sicherung – nach einer Wiederherstellung auf einem anderen Mac in der *Verwaltung → Personen* neu eintragen.
 
 ## Family AI Runner (Programmieren)
 

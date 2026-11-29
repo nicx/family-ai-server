@@ -33,8 +33,8 @@ RUN swift build -c release --product FamilyAIServer --static-swift-stdlib \
 # ---- Runtime ----
 FROM ubuntu:24.04
 ARG VERSION=0.1.0-dev
-# poppler-utils: PDF text, unzip: DOCX/ODT, ffmpeg: Safari voice recordings, libheif: iPhone photos (HEIC),
-# curl: SMTP mail and the health check.
+# poppler-utils: PDF text, unzip: DOCX/ODT/XLSX/PPTX, ffmpeg: Safari voice recordings, libheif: iPhone photos (HEIC),
+# curl: SMTP mail, reading links (fetch_url) and the health check.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates tzdata curl libcurl4 libxml2 libsqlite3-0 \
         poppler-utils unzip ffmpeg libheif-examples libheif-plugin-libde265 \
