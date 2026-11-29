@@ -702,7 +702,7 @@ function messageEl(m, isLast) {
     S.me.user.profile.voice ? h("button", { class: "icon-btn", title: t("readAloud"), html: I.speaker, onclick: (e) => speak(m.content, e.currentTarget) }) : null,
     isLast ? h("button", { class: "icon-btn", title: t("regenerate"), html: I.refresh, onclick: () => regenerate() }) : null,
     isLast && S.escalation ? h("button", { class: "icon-btn escalate", title: t("escalateHint"), onclick: () => regenerate(true) }, h("span", { html: I.spark }), t("escalate")) : null,
-    meta.cost ? h("span", { class: "meta-line", style: "margin-left:6px;align-self:center" }, `${fmtMoney(meta.cost)} $`) : null);
+    meta.cost && S.me.user.role !== "child" ? h("span", { class: "meta-line", style: "margin-left:6px;align-self:center" }, `${fmtMoney(meta.cost)} $`) : null);
   return h("div", { class: "msg assistant" },
     h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
     h("div", { class: "bubble" }, body, attachmentsEl(m.attachments),
