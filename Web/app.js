@@ -187,9 +187,10 @@ function ringSvg(p) {
 function renderBudget() {
   if (!els.budgetRing) return;
   const b = S.budget;
-  els.budgetRing.classList.toggle("hidden", !b);
+  const kid = S.me?.user?.role === "child";     // Kinder sehen keine Verbrauchsanzeige, nur die Sperre bei 100 %
+  els.budgetRing.classList.toggle("hidden", !b || kid);
   els.budgetPop.classList.add("hidden");
-  els.menuBtn?.classList.toggle("budget-dot", !!b && b.percent >= 80);
+  els.menuBtn?.classList.toggle("budget-dot", !!b && !kid && b.percent >= 80);
   els.budgetBar.classList.toggle("hidden", !b || b.percent < 100);
   if (!b) return;
   const reset = resetText(b) || t("budgetNoReset");
@@ -1073,7 +1074,7 @@ function openSettings() {
 async function accountTab() {
   const box = h("div");
   const b = await api("GET", "me/budget").catch(() => null);
-  if (b?.available) {
+  if (b?.available && S.me.user.role !== "child") {
     box.append(h("div", { class: "section" }, h("h3", {}, t("budget")),
       b.hasLimit ? [h("div", {}, t("budgetPct", { p: b.percent }),
         h("span", { class: "hint" }, ` · ${resetText(b) || t("budgetNoReset")}`)),
