@@ -784,10 +784,13 @@ public final class FamilyServer: Sendable {
             guard !transcript.isEmpty else { return HTTP.json(["report": "In den letzten \(days) Tagen gab es keine Chats."]) }
             let settings = try await store.settings()
             let model = (!settings.escalationModel.isEmpty && settings.escalationModel != "off") ? settings.escalationModel : settings.defaultModel
-            let text = try await router.complete(key: key, model: model,
+            // Großzügiges Limit: bei Modellen, die vor der Antwort „nachdenken“, zählen diese Tokens mit und der Bericht brach mitten im Satz ab.
+            let (text, finish) = try await router.completeWithFinish(key: key, model: model,
                 messages: [["role": "system", "content": ParentOverview.reportPrompt(firstName: first, days: days)], ["role": "user", "content": transcript]],
-                maxTokens: 1200, user: ChatEngine.pseudonym(s.user.id))
-            return HTTP.json(["report": text.trimmingCharacters(in: .whitespacesAndNewlines), "model": model])
+                maxTokens: 6000, user: ChatEngine.pseudonym(s.user.id))
+            var report = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if finish == "length" { report += "\n\n_(Der Bericht wurde vom Modell abgebrochen und ist unvollständig. Bitte erneut erstellen.)_" }
+            return HTTP.json(["report": report, "model": model, "finish": finish ?? ""])
         }
         // Read-only view of a child's memory — only while parental view is on for that child.
         api.get("family/children/:id/memories") { [self] request, context in

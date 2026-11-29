@@ -216,13 +216,20 @@ public final class OpenRouter: Sendable {
 
     /// Non-streaming completion returning only the text (used for chat titles).
     public func complete(key: String, model: String, messages: [[String: Any]], maxTokens: Int = 60, user: String? = nil) async throws -> String {
+        try await completeWithFinish(key: key, model: model, messages: messages, maxTokens: maxTokens, user: user).text
+    }
+
+    /// Wie `complete`, liefert zusätzlich den `finish_reason` ("stop", "length" = Token-Limit erreicht, Text bricht mitten ab).
+    public func completeWithFinish(key: String, model: String, messages: [[String: Any]], maxTokens: Int = 60,
+                                   user: String? = nil) async throws -> (text: String, finish: String?) {
         var body: [String: Any] = ["model": model, "messages": messages, "max_tokens": maxTokens]
         if let user { body["user"] = user }
         let req = try request("chat/completions", key: key, json: body)
         let (data, resp) = try await session.data(for: req)
         let obj = try JSONSerialization.jsonObject(with: checked(data, resp)) as? [String: Any]
-        let msg = ((obj?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])
-        return (msg?["content"] as? String) ?? ""
+        let choice = (obj?["choices"] as? [[String: Any]])?.first
+        let msg = choice?["message"] as? [String: Any]
+        return ((msg?["content"] as? String) ?? "", choice?["finish_reason"] as? String)
     }
 
     // MARK: - Images
