@@ -22,6 +22,9 @@ public struct Profile: Codable, Sendable, Equatable {
     public var parentalView: Bool = false
     /// "" = family default, "off" = no escalation button, otherwise a model id.
     public var escalationModel: String = ""
+    /// Lernmodus (Nachhilfe-Stil: Tipps statt Lösungen, Quiz, Karteikarten). nil = Standard der Rolle (Kinder an).
+    public var learningMode: Bool?
+    public func learning(role: Role) -> Bool { learningMode ?? (role == .child) }
 
     public init() {}
 
@@ -48,6 +51,7 @@ public struct Profile: Codable, Sendable, Equatable {
         code = try c.decodeIfPresent(Bool.self, forKey: .code) ?? d.code
         parentalView = try c.decodeIfPresent(Bool.self, forKey: .parentalView) ?? d.parentalView
         escalationModel = try c.decodeIfPresent(String.self, forKey: .escalationModel) ?? d.escalationModel
+        learningMode = try c.decodeIfPresent(Bool.self, forKey: .learningMode)
     }
 }
 

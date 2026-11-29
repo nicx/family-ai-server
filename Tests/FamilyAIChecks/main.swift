@@ -38,9 +38,10 @@ struct FamilyAICoreTests {
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         await t.testRunnerHubRoundtrip()
         t.testRunnerDescribeNewTools()
-        t.testDocumentFactory(); t.testDocumentFactoryExtra()
+        t.testDocumentFactory(); t.testDocumentFactoryExtra(); t.testCalculator(); t.testWebFetchGuards(); t.testLearningMode()
         await t.testRunnerApprovalInChat()
         await t.testStreaming()
+        await t.testWebFetchLive()
         print("\(checks) Prüfungen, \(failures) Fehler")
         exit(failures == 0 ? 0 : 1)
     }
@@ -402,6 +403,12 @@ struct FamilyAICoreTests {
                     check(out.data.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]), "\(fmt) ist ein ZIP")
                     check(out.data.suffix(22).prefix(4) == Data([0x50, 0x4B, 0x05, 0x06]), "\(fmt) hat ein ZIP-Ende")
                 }
+                if fmt == "xlsx" || fmt == "pptx" {
+                    // Rückweg: hochgeladene Excel-/PowerPoint-Dateien müssen als Text lesbar sein (nutzt `unzip`)
+                    let back = Documents.extractText(data: out.data, name: "x.\(fmt)", mime: out.mime) ?? ""
+                    if fmt == "xlsx" { check(back.contains("Frequenz") && back.contains("| Wert | 3.5 | =B2*2 |") && back.contains("## Begriffe"), "xlsx lesbar: \(back)") }
+                    else { check(back.contains("## Folie 1") && back.contains("Physik KA 1") && back.contains("Beobachtung"), "pptx lesbar: \(back)") }
+                }
                 if fmt == "pdf" {
                     check(String(decoding: out.data.prefix(8), as: UTF8.self).hasPrefix("%PDF-1.4"), "pdf Kopf")
                     check(String(decoding: out.data.suffix(8), as: UTF8.self).contains("%%EOF"), "pdf Ende")
@@ -456,6 +463,71 @@ struct FamilyAICoreTests {
         check((try? DocumentFactory.make(format: "svg", title: "", content: "nur Text")) == nil, "svg ohne Tabelle wird abgelehnt")
         let esc = HtmlWriter.build(title: "<b>", blocks: Markdown.parse("<script>alert(1)</script>"))
         check(!esc.contains("<script>") && esc.contains("&lt;script&gt;"), "html maskiert Eingaben")
+    }
+
+    func testCalculator() {
+        func calc(_ e: String, deg: Bool = true) -> String { (try? Calculator.run(e, degrees: deg)) ?? "FEHLER" }
+        XCTAssertEqual(calc("2+3*4"), "2+3*4 = 14")
+        XCTAssertEqual(calc("(2+3)*4"), "(2+3)*4 = 20")
+        XCTAssertEqual(calc("2^3^2"), "2^3^2 = 512")
+        XCTAssertEqual(calc("-2^2"), "-2^2 = -4")
+        XCTAssertEqual(calc("2**10"), "2**10 = 1024")
+        XCTAssertEqual(calc("sqrt(16)+5!"), "sqrt(16)+5! = 124")
+        XCTAssertEqual(calc("sin(30)"), "sin(30) = 0,5")
+        XCTAssertEqual(calc("sin(pi/6)", deg: false), "sin(pi/6) = 0,5")
+        XCTAssertEqual(calc("0.1+0.2"), "0.1+0.2 = 0,3")
+        XCTAssertEqual(calc("mean(2,3,5,8)"), "mean(2,3,5,8) = 4,5")
+        XCTAssertEqual(calc("median(5,1,9,3)"), "median(5,1,9,3) = 4")
+        check(calc("stdev(2,4,4,4,5,5,7,9)").hasSuffix("= 2,1380899353"), "stdev: \(calc("stdev(2,4,4,4,5,5,7,9)"))")
+        XCTAssertEqual(calc("round(3.14159, 2)"), "round(3.14159, 2) = 3,14")
+        XCTAssertEqual(calc("m = 2.5; v = 3; 0.5*m*v^2"), "m = 2,5\nv = 3\n0.5*m*v^2 = 11,25\nErgebnis: 11,25")
+        XCTAssertEqual(calc("2(3+4)"), "2(3+4) = 14")
+        XCTAssertEqual(calc("10 % 3"), "10 % 3 = 1")
+        XCTAssertEqual(calc("1/0"), "FEHLER")
+        XCTAssertEqual(calc("sqrt(-1)"), "FEHLER")
+        XCTAssertEqual(calc("200!"), "FEHLER")
+        XCTAssertEqual(calc("10^1000"), "FEHLER")
+        XCTAssertEqual(calc("system('ls')"), "FEHLER")
+        XCTAssertEqual(calc("foo(1)"), "FEHLER")
+        XCTAssertEqual(calc("2+"), "FEHLER")
+        XCTAssertEqual(calc("((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))"), "FEHLER")
+    }
+
+    func testWebFetchGuards() {
+        for ip in ["127.0.0.1", "10.0.0.5", "192.168.2.1", "169.254.169.254", "0.0.0.0", "100.64.1.1", "172.16.5.5", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.1", "224.0.0.1", "ff02::1"] {
+            check(WebFetch.isForbidden(ip: ip), "\(ip) muss gesperrt sein")
+        }
+        for ip in ["8.8.8.8", "93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"] { check(!WebFetch.isForbidden(ip: ip), "\(ip) ist öffentlich") }
+        for bad in ["file:///etc/passwd", "ftp://example.org/x", "javascript:alert(1)", "http://user:pw@example.org/", "http://example.org:22/", "", "nicht-url"] {
+            check((try? WebFetch.validate(bad)) == nil, "\(bad) muss abgelehnt werden")
+        }
+        check((try? WebFetch.validate("https://example.org/seite?x=1")) != nil, "normale Adresse ok")
+        let (title, text) = WebFetch.htmlToText("<html><head><title>Hallo &amp; Welt</title><style>p{}</style></head><body><nav>Menü</nav><h1>Überschrift</h1><p>Ein <b>Absatz</b> mit &auml;&#246;.</p><script>evil()</script><ul><li>eins</li><li>zwei</li></ul></body></html>")
+        XCTAssertEqual(title, "Hallo & Welt")
+        check(text.contains("## Überschrift") && text.contains("Ein Absatz mit äö.") && text.contains("- eins") && !text.contains("evil") && !text.contains("Menü"), "htmlToText: \(text)")
+    }
+
+    func testLearningMode() {
+        var p = Profile()
+        check(p.learning(role: .child) && !p.learning(role: .parent), "Standard: Kinder an, Eltern aus")
+        p.learningMode = false; check(!p.learning(role: .child), "explizit aus")
+        p.learningMode = true; check(p.learning(role: .admin), "explizit an")
+        let old = try! JSONDecoder().decode(Profile.self, from: Data(#"{"images":true}"#.utf8))
+        check(old.learningMode == nil && old.learning(role: .child), "alte Profile: Rollen-Standard")
+        let enc = try! JSONEncoder().encode(p)
+        check(try! JSONDecoder().decode(Profile.self, from: enc).learningMode == true, "Roundtrip")
+    }
+
+    /// Echter Abruf, nur mit FAMILY_AI_NET_TEST=1 (braucht Internet).
+    func testWebFetchLive() async {
+        guard ProcessInfo.processInfo.environment["FAMILY_AI_NET_TEST"] == "1" else { return }
+        do {
+            let p = try await WebFetch.fetch("http://example.com/")      // leitet ggf. auf https weiter
+            check(p.text.contains("Example Domain") || p.title.contains("Example"), "Live-Abruf: \(p.title) \(p.text.prefix(80))")
+        } catch { check(false, "Live-Abruf: \(error)") }
+        for bad in ["http://localhost/", "http://127.0.0.1:8080/", "http://192.168.2.1/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/"] {
+            do { _ = try await WebFetch.fetch(bad); check(false, "\(bad) wurde NICHT blockiert") } catch { check(true) }
+        }
     }
 
     func testDataURL() {

@@ -19,6 +19,9 @@ public enum Documents {
         if ["docx", "doc", "rtf", "odt", "pages"].contains(ext) || mime.contains("wordprocessingml") || mime == "application/rtf" {
             return officeText(data, ext: ext)
         }
+        if ["xlsx", "pptx"].contains(ext) || mime.contains("spreadsheetml") || mime.contains("presentationml") {
+            return ext == "pptx" || mime.contains("presentationml") ? pptxText(data) : xlsxText(data)
+        }
         if mime.hasPrefix("text/") || textTypes.contains(ext) || mime == "application/json" {
             return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
         }
@@ -156,6 +159,105 @@ public enum Documents {
         } ?? nil
     }
     #endif
+
+    // MARK: Excel / PowerPoint (ZIP mit XML, über das Systemprogramm `unzip` – macOS und Linux)
+
+    private static func unzipMembers(_ path: String) -> [String] {
+        guard let r = ExternalTool.run("unzip", ["-Z1", path]), r.status == 0 else { return [] }
+        return String(decoding: r.output, as: UTF8.self).split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private static func unzipFile(_ path: String, _ member: String) -> String? {
+        guard let r = ExternalTool.run("unzip", ["-p", path, member]), r.status == 0 else { return nil }
+        return String(data: r.output, encoding: .utf8)
+    }
+
+    private static func numberedMembers(_ all: [String], prefix: String) -> [String] {
+        all.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".xml") }
+            .sorted { (Int($0.filter(\.isNumber)) ?? 0) < (Int($1.filter(\.isNumber)) ?? 0) }
+    }
+
+    private static func decodeEntities(_ s: String) -> String {
+        var o = s
+        for (e, c) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] { o = o.replacingOccurrences(of: e, with: c) }
+        return o
+    }
+
+    private static func matches(_ pattern: String, in s: String) -> [[String]] {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return [] }
+        let ns = s as NSString
+        return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in
+            (0..<m.numberOfRanges).map { i in m.range(at: i).location == NSNotFound ? "" : ns.substring(with: m.range(at: i)) }
+        }
+    }
+
+    static func xlsxText(_ data: Data) -> String? {
+        ExternalTool.withTempFile(data, ext: "xlsx") { path -> String? in
+            let members = unzipMembers(path)
+            guard !members.isEmpty else { return nil }
+            var shared: [String] = []
+            if let ss = unzipFile(path, "xl/sharedStrings.xml") {
+                shared = matches("<si>(.*?)</si>", in: ss).map { m in
+                    decodeEntities(matches("<t[^>]*>(.*?)</t>", in: m[1]).map { $0[1] }.joined())
+                }
+            }
+            var names: [String] = []
+            if let wb = unzipFile(path, "xl/workbook.xml") {
+                names = matches("<sheet [^>]*name=\"([^\"]*)\"", in: wb).map { decodeEntities($0[1]) }
+            }
+            var out = ""
+            for (i, member) in numberedMembers(members, prefix: "xl/worksheets/sheet").enumerated() {
+                guard let xml = unzipFile(path, member) else { continue }
+                out += "## \(i < names.count ? names[i] : "Tabelle \(i + 1)")\n"
+                var rows = 0
+                for row in matches("<row[^>]*>(.*?)</row>", in: xml) {
+                    rows += 1
+                    if rows > 2000 { out += "… (weitere Zeilen weggelassen)\n"; break }
+                    var cells: [String] = []
+                    for c in matches("<c ([^>]*?)(?:/>|>(.*?)</c>)", in: row[1]) {
+                        let attrs = c[1], inner = c[2]
+                        let t = matches("t=\"([^\"]*)\"", in: attrs).first?[1] ?? ""
+                        let v = matches("<v>(.*?)</v>", in: inner).first?[1] ?? ""
+                        let f = matches("<f[^>]*>(.*?)</f>", in: inner).first?[1] ?? ""
+                        var text = ""
+                        switch t {
+                        case "s": text = Int(v).flatMap { $0 < shared.count ? shared[$0] : nil } ?? ""
+                        case "inlineStr": text = decodeEntities(matches("<t[^>]*>(.*?)</t>", in: inner).map { $0[1] }.joined())
+                        default: text = decodeEntities(v)
+                        }
+                        if text.isEmpty, !f.isEmpty { text = "=" + decodeEntities(f) }
+                        cells.append(text)
+                    }
+                    while cells.last == "" { cells.removeLast() }
+                    if !cells.isEmpty { out += "| " + cells.joined(separator: " | ") + " |\n" }
+                }
+                out += "\n"
+                if out.count > 400_000 { break }
+            }
+            let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        } ?? nil
+    }
+
+    static func pptxText(_ data: Data) -> String? {
+        ExternalTool.withTempFile(data, ext: "pptx") { path -> String? in
+            let members = unzipMembers(path)
+            var out = ""
+            for (i, member) in numberedMembers(members, prefix: "ppt/slides/slide").enumerated() {
+                guard let xml = unzipFile(path, member) else { continue }
+                var lines: [String] = []
+                for p in matches("<a:p>(.*?)</a:p>|<a:p [^>]*>(.*?)</a:p>", in: xml) {
+                    let body = p[1].isEmpty ? p[2] : p[1]
+                    let line = matches("<a:t>(.*?)</a:t>|<a:t [^>]*>(.*?)</a:t>", in: body).map { $0[1].isEmpty ? $0[2] : $0[1] }.joined()
+                    if !line.isEmpty { lines.append(decodeEntities(line)) }
+                }
+                if !lines.isEmpty { out += "## Folie \(i + 1)\n" + lines.joined(separator: "\n") + "\n\n" }
+                if out.count > 400_000 { break }
+            }
+            let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        } ?? nil
+    }
 
     /// Plain text from WordprocessingML / OpenDocument XML: paragraph ends become line breaks,
     /// tags are dropped and the XML entities decoded.

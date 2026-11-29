@@ -320,7 +320,7 @@ async function startApp() {
   els.messages.append(els.inner);
   els.input = h("textarea", { rows: 1, placeholder: t("writePlaceholder", { ai: S.me.aiName }), oninput: autosize, onkeydown: onKey });
   els.pending = h("div", { class: "pending-files" });
-  els.fileInput = h("input", { type: "file", multiple: true, class: "hidden", accept: "image/*,.pdf,.txt,.md,.docx,.doc,.rtf,.csv,.json,.html,.py,.js,.swift,.java,.c,.cpp,.cs,.ts", onchange: onFiles });
+  els.fileInput = h("input", { type: "file", multiple: true, class: "hidden", accept: "image/*,.pdf,.txt,.md,.docx,.doc,.rtf,.xlsx,.pptx,.csv,.json,.html,.py,.js,.swift,.java,.c,.cpp,.cs,.ts", onchange: onFiles });
   els.send = h("button", { class: "send-btn", title: t("send"), html: I.send, onclick: onSendClick });
   els.mic = p.voice ? h("button", { class: "icon-btn", title: t("dictate"), html: I.mic, onclick: toggleDictation }) : null;
   els.voice = p.voice ? h("button", { class: "icon-btn", title: t("voiceChat"), html: I.wave, onclick: startVoiceMode }) : null;
@@ -1132,7 +1132,7 @@ async function documentsTab() {
       h("button", { class: "icon-btn", html: I.trash, onclick: async () => { await api("DELETE", `documents/${d.id}`); load(); } }))));
   };
   await load();
-  const input = h("input", { type: "file", multiple: true, class: "hidden", accept: ".pdf,.txt,.md,.docx,.doc,.rtf,.csv,.json,.html", onchange: async () => {
+  const input = h("input", { type: "file", multiple: true, class: "hidden", accept: ".pdf,.txt,.md,.docx,.doc,.rtf,.xlsx,.pptx,.csv,.json,.html", onchange: async () => {
     for (const f of input.files) await uploadFile(f, { library: true });
     input.value = ""; load(); setTimeout(load, 4000);
   } });
@@ -1265,9 +1265,10 @@ async function editUser(u, listBox) {
   if (p.escalationModel && p.escalationModel !== "off" && !catalog.some((m) => m.id === p.escalationModel)) f.escalation.append(h("option", { value: p.escalationModel }, p.escalationModel));
   f.escalation.value = p.escalationModel || "";
   const picker = modelPicker(catalog, p.allowedModels);
-  const feats = { images: p.images, voice: p.voice, webSearch: p.webSearch, memory: p.memory, documents: p.documents, code: p.code, parentalView: p.parentalView };
+  const feats = { images: p.images, voice: p.voice, webSearch: p.webSearch, memory: p.memory, documents: p.documents, code: p.code, parentalView: p.parentalView,
+    learningMode: p.learningMode ?? ((u?.role || "child") === "child") };
   const featBox = h("div", { class: "card" },
-    [["images", "fImages"], ["voice", "fVoice"], ["webSearch", "fWeb"], ["memory", "fMemory"], ["documents", "fDocs"], ["code", "fCode"], ["parentalView", "parentalView"]]
+    [["images", "fImages"], ["voice", "fVoice"], ["webSearch", "fWeb"], ["memory", "fMemory"], ["documents", "fDocs"], ["code", "fCode"], ["learningMode", "fLearning"], ["parentalView", "parentalView"]]
       .map(([k, label]) => sw(t(label), feats[k], (e) => (feats[k] = e.target.checked))));
   const err = h("div", { class: "error-text" });
   const ov = overlay(isNew ? t("addPerson") : u.displayName, h("div", {},
@@ -1289,7 +1290,7 @@ async function editUser(u, listBox) {
       h("button", { class: "btn primary", onclick: async () => {
         err.textContent = "";
         const profile = { ...p, images: feats.images, voice: feats.voice, webSearch: feats.webSearch, memory: feats.memory, documents: feats.documents,
-          code: feats.code, parentalView: feats.parentalView, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, systemPrompt: f.systemPrompt.value };
+          code: feats.code, parentalView: feats.parentalView, learningMode: feats.learningMode, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, systemPrompt: f.systemPrompt.value };
         const body = { displayName: f.displayName.value, role: f.role.value, profile };
         if (f.password.value) body.password = f.password.value;
         if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();

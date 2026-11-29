@@ -599,7 +599,7 @@ public final class FamilyServer: Sendable {
                 return HTTP.encodable(rec)
             }
             guard let text = Documents.extractText(data: data, name: name, mime: mime) else {
-                throw APIError.bad("Dateityp wird nicht unterstützt (Bilder, PDF, Word, Text).")
+                throw APIError.bad("Dateityp wird nicht unterstützt (Bilder, PDF, Word, Excel, PowerPoint, Text).")
             }
             let rec = try await store.saveFile(userId: s.user.id, name: name, mime: mime, kind: "document", data: data, text: text)
             // Long documents (and everything in the library) get indexed for search_documents.
