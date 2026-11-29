@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 var platformName = map[string]string{"darwin": "macOS", "linux": "Linux"}[runtime.GOOS]
@@ -41,3 +42,17 @@ end run`
 func decodeLegacy(b []byte) string { return decodeLatin1(b) }
 
 const pauseOnExit = false
+
+// prepareProc puts the command into its own process group so stop_command can end the whole tree.
+func prepareProc(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+func killProc(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		_ = cmd.Process.Kill()
+	}
+}

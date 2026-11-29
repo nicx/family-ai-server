@@ -304,7 +304,8 @@ func (w *Workspace) RunCommand(args map[string]string) (string, error) {
 	if command == "" {
 		return "", errors.New("Kein Befehl angegeben")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
+	timeout := time.Duration(clampInt(args["timeout_s"], int(cmdTimeout.Seconds()), minTimeout, maxTimeout)) * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := shellCommand(ctx, command)
 	cmd.Dir = w.Root
@@ -313,7 +314,7 @@ func (w *Workspace) RunCommand(args map[string]string) (string, error) {
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "", fmt.Errorf("Zeitüberschreitung (Befehl lief länger als %d s)", int(cmdTimeout.Seconds()))
+		return "", fmt.Errorf("Zeitüberschreitung (Befehl lief länger als %d s). Für lange Läufe: timeout_s bis %d setzen oder start_command nutzen.", int(timeout.Seconds()), maxTimeout)
 	}
 	code := 0
 	if err != nil {

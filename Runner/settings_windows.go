@@ -65,13 +65,13 @@ const (
 
 // settingsUI is the state of the one settings window (only one can be open).
 type settingsUI struct {
-	hwnd                                                 uintptr
+	hwnd                                                          uintptr
 	server, token, folder, chkWrites, chkAuto, chkChat, chkUpdate uintptr
-	status, btnTest                                      uintptr
-	font                                                 uintptr
-	base, result                                         Config
-	ok                                                   bool
-	testText                                             string
+	status, btnTest                                               uintptr
+	font                                                          uintptr
+	base, result                                                  Config
+	ok                                                            bool
+	testText                                                      string
 }
 
 var (

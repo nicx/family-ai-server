@@ -58,8 +58,8 @@ enum HTTP {
         return Data(buf.readableBytesView)
     }
 
-    static func object(_ request: Request) async throws -> [String: Any] {
-        let d = try await body(request)
+    static func object(_ request: Request, limit: Int = 2_000_000) async throws -> [String: Any] {
+        let d = try await body(request, limit: limit)
         if d.isEmpty { return [:] }
         guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { throw APIError.bad("Ungültiges JSON") }
         return o

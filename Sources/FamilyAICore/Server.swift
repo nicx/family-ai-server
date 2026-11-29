@@ -985,10 +985,11 @@ public final class FamilyServer: Sendable {
         }
         api.post("runner/result") { [self] request, _ in
             let dev = try await device(request)
-            let o = try await HTTP.object(request)
+            let o = try await HTTP.object(request, limit: 30_000_000)     // read_binary schickt Dateien (bis 16 MB, base64)
             guard let jobId = o["jobId"] as? String else { throw APIError.bad("jobId fehlt") }
             let ok = await runner.complete(deviceId: dev.id, jobId: jobId,
-                                           result: .init(ok: (o["ok"] as? Bool) ?? false, output: (o["output"] as? String) ?? ""))
+                                           result: .init(ok: (o["ok"] as? Bool) ?? false, output: (o["output"] as? String) ?? "",
+                                                         data: (o["data"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
             return HTTP.json(["accepted": ok])
         }
     }

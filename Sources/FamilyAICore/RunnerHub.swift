@@ -17,6 +17,9 @@ public actor RunnerHub {
     public struct JobResult: Codable, Sendable {
         public var ok: Bool
         public var output: String
+        /// Dateiinhalt (base64) bei `read_binary`.
+        public var data: String?
+        public init(ok: Bool, output: String, data: String? = nil) { self.ok = ok; self.output = output; self.data = data }
     }
 
     private var queues: [String: [Job]] = [:]
@@ -198,6 +201,14 @@ public actor RunnerHub {
             return ("Datei schreiben", (a["path"] ?? "") + "\n\n" + (c.count > 1500 ? String(c.prefix(1500)) + "\n…" : c))
         case "save_image": return ("Bild speichern", a["path"] ?? "")
         case "save_file": return ("Datei speichern", a["path"] ?? "")
+        case "edit_file":
+            let o = a["old_text"] ?? "", n = a["new_text"] ?? ""
+            return ("Datei ändern", (a["path"] ?? "") + "\n\nStatt:\n" + String(o.prefix(600)) + "\n\nNeu:\n" + String(n.prefix(600)))
+        case "copy_file": return ("Datei kopieren", (a["from"] ?? "") + " → " + (a["to"] ?? ""))
+        case "start_command": return ("Befehl im Hintergrund starten", a["command"] ?? "")
+        case "command_output": return ("Hintergrundbefehl lesen", a["id"] ?? "")
+        case "stop_command": return ("Hintergrundbefehl beenden", a["id"] ?? "")
+        case "read_binary": return ("Datei an den Server senden", a["path"] ?? "")
         case "read_file": return ("Datei lesen", a["path"] ?? "")
         case "search_files": return ("Dateien durchsuchen", a["query"] ?? a["name"] ?? "")
         case "make_dir": return ("Ordner anlegen", a["path"] ?? "")

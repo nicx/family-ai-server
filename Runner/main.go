@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -39,6 +40,7 @@ var shutdownHook func() // set by serve(): tells the server this computer goes o
 
 // shutdown signs off from the server and ends the process.
 func shutdown() {
+	killAllProcs()
 	if shutdownHook != nil {
 		shutdownHook()
 	}
@@ -332,6 +334,23 @@ func describe(job Job, ws *Workspace) (string, string) {
 		return "Datei schreiben", head + "\nDatei: " + a["path"] + "\n\n" + preview
 	case "save_image":
 		return "Bild speichern", head + "\nDatei: " + a["path"] + fmt.Sprintf("\nGröße: ca. %d KB", len(a["data"])*3/4/1024)
+	case "edit_file":
+		oldT, newT := a["old_text"], a["new_text"]
+		if len(oldT) > 600 {
+			oldT = strings.ToValidUTF8(oldT[:600], "") + "…"
+		}
+		if len(newT) > 600 {
+			newT = strings.ToValidUTF8(newT[:600], "") + "…"
+		}
+		return "Datei ändern", head + "\nDatei: " + a["path"] + "\n\nStatt:\n" + oldT + "\n\nNeu:\n" + newT
+	case "copy_file":
+		return "Datei kopieren", head + "\nVon: " + a["from"] + "\nNach: " + a["to"]
+	case "start_command":
+		return "Befehl im Hintergrund starten", head + "\nBefehl:\n" + a["command"]
+	case "command_output", "stop_command":
+		return "Hintergrundbefehl " + map[string]string{"command_output": "lesen", "stop_command": "beenden"}[job.Tool], head + "\nID: " + a["id"]
+	case "read_binary":
+		return "Datei an den Server senden", head + "\nDatei: " + a["path"]
 	case "save_file":
 		return "Datei speichern", head + "\nDatei: " + a["path"] + fmt.Sprintf("\nGröße: ca. %d KB", len(a["data"])*3/4/1024)
 	case "read_file":
@@ -361,18 +380,18 @@ func needsConfirmationFor(tool string, args map[string]string, c Config) bool {
 		return false
 	}
 	switch tool {
-	case "run_command":
+	case "run_command", "start_command":
 		return !(c.AutoMode && safeCommand(args["command"]))
 	case "delete_file":
 		return true // deleting is always asked, even with AllowWrites or auto mode
-	case "write_file", "save_image", "save_file", "make_dir", "move_file":
+	case "write_file", "save_image", "save_file", "edit_file", "copy_file", "make_dir", "move_file":
 		return !c.AllowWrites && !c.AutoMode
 	default:
 		return false
 	}
 }
 
-func run(job Job, ws *Workspace, c Config, client *Client) (bool, string) {
+func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string) {
 	title, text := describe(job, ws)
 	if needsConfirmationFor(job.Tool, job.Args, c) {
 		allowed, viaChat := false, false
@@ -385,7 +404,7 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string) {
 		}
 		if !allowed {
 			logf("→ abgelehnt")
-			return false, "Die Person hat die Aktion abgelehnt."
+			return false, "Die Person hat die Aktion abgelehnt.", ""
 		}
 	} else {
 		logf("%s: %s", title, firstNonEmpty(job.Args["path"], job.Args["command"], job.Args["query"], job.Args["name"], job.Args["from"], "."))
@@ -394,18 +413,29 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string) {
 		"list_files": ws.ListFiles, "read_file": ws.ReadFile,
 		"write_file": ws.WriteFile, "run_command": ws.RunCommand, "save_image": ws.SaveImage, "save_file": ws.SaveFile,
 		"search_files": ws.SearchFiles, "make_dir": ws.MakeDir, "move_file": ws.MoveFile, "delete_file": ws.DeleteFile,
+		"edit_file": ws.EditFile, "copy_file": ws.CopyFile,
+		"start_command": ws.StartCommand, "command_output": ws.CommandOutput, "stop_command": ws.StopCommand,
+	}
+	if job.Tool == "read_binary" {
+		name, data, err := ws.ReadBinary(job.Args)
+		if err != nil {
+			logf("→ Fehler: %v", err)
+			return false, err.Error(), ""
+		}
+		logf("→ %s (%d B) an den Server gesendet", name, len(data))
+		return true, name, base64.StdEncoding.EncodeToString(data)
 	}
 	fn, ok := tools[job.Tool]
 	if !ok {
-		return false, "Unbekanntes Werkzeug: " + job.Tool
+		return false, "Unbekanntes Werkzeug: " + job.Tool, ""
 	}
 	out, err := fn(job.Args)
 	if err != nil {
 		logf("→ Fehler: %v", err)
-		return false, err.Error()
+		return false, err.Error(), ""
 	}
 	logf("→ erledigt")
-	return true, out
+	return true, out, ""
 }
 
 func firstNonEmpty(v ...string) string {
@@ -555,10 +585,10 @@ func serve(c Config) {
 			continue
 		}
 		jobMu.Lock()
-		ok, out := run(job, ws, c, client)
+		ok, out, fileData := run(job, ws, c, client)
 		jobMu.Unlock()
 		for attempt := 0; attempt < 3; attempt++ {
-			if _, _, err := client.do("POST", "/api/runner/result", map[string]any{"jobId": job.ID, "ok": ok, "output": out}, 30*time.Second); err == nil {
+			if _, _, err := client.do("POST", "/api/runner/result", map[string]any{"jobId": job.ID, "ok": ok, "output": out, "data": fileData}, 120*time.Second); err == nil {
 				break
 			}
 			time.Sleep(2 * time.Second)

@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newWS(t *testing.T) *Workspace {
@@ -349,5 +351,128 @@ func TestAutoMode(t *testing.T) {
 		if needsConfirmationFor(tool, nil, auto) {
 			t.Errorf("%s should not ask in auto mode", tool)
 		}
+	}
+}
+
+func TestEditFile(t *testing.T) {
+	ws := newWS(t)
+	p := filepath.Join(ws.Root, "a.txt")
+	_ = os.WriteFile(p, []byte("eins\nzwei\nzwei\ndrei\n"), 0o644)
+	if _, err := ws.EditFile(map[string]string{"path": "a.txt", "old_text": "zwei", "new_text": "2"}); err == nil || !strings.Contains(err.Error(), "2-mal") {
+		t.Fatalf("ambiguous edit must fail: %v", err)
+	}
+	if out, err := ws.EditFile(map[string]string{"path": "a.txt", "old_text": "zwei", "new_text": "2", "replace_all": "true"}); err != nil || !strings.Contains(out, "2 Ersetzungen") {
+		t.Fatalf("replace_all: %v %q", err, out)
+	}
+	if _, err := ws.EditFile(map[string]string{"path": "a.txt", "old_text": "drei", "new_text": "3"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if string(b) != "eins\n2\n2\n3\n" {
+		t.Fatalf("content: %q", b)
+	}
+	if _, err := ws.EditFile(map[string]string{"path": "a.txt", "old_text": "gibt es nicht", "new_text": "x"}); err == nil {
+		t.Fatal("missing text must fail")
+	}
+	// CRLF: \n im Argument passt auf \r\n in der Datei
+	_ = os.WriteFile(p, []byte("a\r\nb\r\nc\r\n"), 0o644)
+	if _, err := ws.EditFile(map[string]string{"path": "a.txt", "old_text": "a\nb", "new_text": "A\nB"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(p)
+	if string(b) != "A\r\nB\r\nc\r\n" {
+		t.Fatalf("crlf: %q", b)
+	}
+	if _, err := ws.EditFile(map[string]string{"path": "../x.txt", "old_text": "a", "new_text": "b"}); err == nil {
+		t.Fatal("escape accepted")
+	}
+	_ = os.WriteFile(filepath.Join(ws.Root, "bin"), []byte("a\x00b"), 0o644)
+	if _, err := ws.EditFile(map[string]string{"path": "bin", "old_text": "a", "new_text": "b"}); err == nil {
+		t.Fatal("binary accepted")
+	}
+}
+
+func TestCopyAndReadBinary(t *testing.T) {
+	ws := newWS(t)
+	_ = os.WriteFile(filepath.Join(ws.Root, "x.jar"), []byte("PK\x03\x04jar"), 0o644)
+	if out, err := ws.CopyFile(map[string]string{"from": "x.jar", "to": "out/y.jar"}); err != nil || !strings.Contains(out, "Kopiert") {
+		t.Fatalf("copy: %v %q", err, out)
+	}
+	if _, err := ws.CopyFile(map[string]string{"from": "x.jar", "to": "out/y.jar"}); err == nil {
+		t.Fatal("copy must not overwrite")
+	}
+	if _, err := ws.CopyFile(map[string]string{"from": "out", "to": "o2"}); err == nil {
+		t.Fatal("folders are not copied")
+	}
+	name, data, err := ws.ReadBinary(map[string]string{"path": "out/y.jar"})
+	if err != nil || name != "y.jar" || string(data) != "PK\x03\x04jar" {
+		t.Fatalf("read_binary: %v %q %q", err, name, data)
+	}
+	if _, _, err := ws.ReadBinary(map[string]string{"path": "../x"}); err == nil {
+		t.Fatal("escape accepted")
+	}
+	if _, _, err := ws.ReadBinary(map[string]string{"path": "nope"}); err == nil {
+		t.Fatal("missing file accepted")
+	}
+	for _, tool := range []string{"edit_file", "copy_file"} {
+		if !needsConfirmation(tool, Config{}) || needsConfirmation(tool, Config{AllowWrites: true}) {
+			t.Fatalf("%s asks like write_file", tool)
+		}
+	}
+	if needsConfirmation("read_binary", Config{}) || needsConfirmation("command_output", Config{}) || needsConfirmation("stop_command", Config{}) {
+		t.Fatal("reading and stopping must not ask")
+	}
+	if !needsConfirmation("start_command", Config{}) || needsConfirmationFor("start_command", map[string]string{"command": "gradle build"}, Config{AutoMode: true}) {
+		t.Fatal("start_command follows run_command rules")
+	}
+}
+
+func TestBackgroundCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell syntax")
+	}
+	ws := newWS(t)
+	out, err := ws.StartCommand(map[string]string{"command": "echo hallo; sleep 1; echo fertig"})
+	if err != nil || !strings.Contains(out, "p") {
+		t.Fatalf("start: %v %q", err, out)
+	}
+	id := regexp.MustCompile(`als (p\d+)`).FindStringSubmatch(out)[1]
+	o1, _ := ws.CommandOutput(map[string]string{"id": id, "wait_s": "5"})
+	if !strings.Contains(o1, "hallo") || !strings.Contains(o1, "läuft") {
+		t.Fatalf("first read: %q", o1)
+	}
+	o2, _ := ws.CommandOutput(map[string]string{"id": id, "wait_s": "5"})
+	if !strings.Contains(o2, "fertig") || strings.Contains(o2, "hallo") {
+		t.Fatalf("second read must only hold the new output: %q", o2)
+	}
+	time.Sleep(300 * time.Millisecond)
+	o3, _ := ws.CommandOutput(map[string]string{"id": id})
+	if !strings.Contains(o3, "beendet, Exit-Code 0") {
+		t.Fatalf("finished state: %q", o3)
+	}
+	// stop beendet auch Kindprozesse
+	out, _ = ws.StartCommand(map[string]string{"command": "sleep 30 & sleep 30"})
+	id2 := regexp.MustCompile(`als (p\d+)`).FindStringSubmatch(out)[1]
+	start := time.Now()
+	if _, err := ws.StopCommand(map[string]string{"id": id2}); err != nil || time.Since(start) > 6*time.Second {
+		t.Fatalf("stop: %v after %v", err, time.Since(start))
+	}
+	if st, _ := ws.CommandOutput(map[string]string{"id": id2}); !strings.Contains(st, "beendet") {
+		t.Fatalf("after stop: %q", st)
+	}
+	if _, err := ws.CommandOutput(map[string]string{"id": "p999"}); err == nil {
+		t.Fatal("unknown id accepted")
+	}
+	if got := clampInt("5000", 180, minTimeout, maxTimeout); got != maxTimeout {
+		t.Fatalf("timeout clamp: %d", got)
+	}
+	if got := clampInt("", 180, minTimeout, maxTimeout); got != 180 {
+		t.Fatalf("default: %d", got)
+	}
+	// Ringpuffer: alte Ausgabe wird verworfen, Lesestand bleibt konsistent
+	rb := &ringBuf{}
+	_, _ = rb.Write(bytes.Repeat([]byte("x"), procBufBytes+100))
+	if s, dropped := rb.unread(); !dropped || len(s) != procBufBytes {
+		t.Fatalf("ring: dropped=%v len=%d", dropped, len(s))
 	}
 }

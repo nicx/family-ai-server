@@ -38,7 +38,7 @@ struct FamilyAICoreTests {
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         await t.testRunnerHubRoundtrip()
         t.testRunnerDescribeNewTools()
-        t.testDocumentFactory(); t.testDocumentFactoryExtra(); t.testCalculator(); t.testWebFetchGuards(); t.testLearningMode()
+        t.testDocumentFactory(); t.testDocumentFactoryExtra(); t.testCalculator(); t.testWebFetchGuards(); t.testLearningMode(); t.testRunnerFileTools()
         await t.testRunnerApprovalInChat()
         await t.testStreaming()
         await t.testWebFetchLive()
@@ -528,6 +528,20 @@ struct FamilyAICoreTests {
         for bad in ["http://localhost/", "http://127.0.0.1:8080/", "http://192.168.2.1/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/"] {
             do { _ = try await WebFetch.fetch(bad); check(false, "\(bad) wurde NICHT blockiert") } catch { check(true) }
         }
+    }
+
+    func testRunnerFileTools() {
+        XCTAssertEqual(ChatEngine.binaryKind("bild.PNG"), "image")
+        XCTAssertEqual(ChatEngine.binaryKind("a/b/Bericht.docx"), "document")
+        XCTAssertNil(ChatEngine.binaryKind("main.java"))
+        XCTAssertEqual(ChatEngine.mime(for: "plugin.jar"), "application/java-archive")
+        XCTAssertEqual(ChatEngine.mime(for: "x.unbekannt"), "application/octet-stream")
+        for tool in ["edit_file", "copy_file", "start_command", "command_output", "stop_command", "read_binary"] {
+            let d = RunnerHub.describe(RunnerHub.Job(id: "1", tool: tool, args: ["path": "a", "command": "gradle build", "id": "p1", "old_text": "x", "new_text": "y", "from": "a", "to": "b"], chatTitle: nil))
+            check(!d.title.isEmpty && d.title != "Dateien auflisten", "describe \(tool)")
+        }
+        let r = RunnerHub.JobResult(ok: true, output: "x")
+        check(r.data == nil, "JobResult ohne Daten")
     }
 
     func testDataURL() {

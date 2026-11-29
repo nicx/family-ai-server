@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -90,3 +91,18 @@ func decodeTable(b []byte, table *[128]rune) string {
 
 // pauseOnExit keeps the console window open after a double-click start.
 const pauseOnExit = true
+
+// prepareProc keeps the command line verbatim (set by shellCommand) – nothing more to do on Windows.
+func prepareProc(cmd *exec.Cmd) {}
+
+// killProc ends the process and everything it started (taskkill /T).
+func killProc(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	k := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	k.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := k.Run(); err != nil {
+		_ = cmd.Process.Kill()
+	}
+}

@@ -143,7 +143,8 @@ public final class ChatEngine: Sendable {
         if let codeDevice {
             lines.append("""
             Du arbeitest als Programmier-Assistent auf dem Computer „\(codeDevice.name)“ der Person (Arbeitsordner: \(codeDevice.workspace ?? "unbekannt"), System: \(codeDevice.platform ?? "unbekannt")).
-            Werkzeuge: list_files, read_file, search_files (Dateinamen und Text in Dateien suchen), write_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command, save_image (legt ein erzeugtes oder hochgeladenes Bild als Datei im Arbeitsordner ab; write_file kann nur Text). Dokumente (docx, xlsx, pptx, pdf, ics, svg, html …) erzeugst du mit `create_document`; sie landen automatisch im Arbeitsordner (optional mit `path`) – schreibe dafür keine Programme und nutze kein Python/Java. Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
+            Werkzeuge: list_files, read_file (Text; PDF, Word, Excel, PowerPoint und Bilder werden automatisch gelesen), search_files (Dateinamen und Text in Dateien suchen), write_file (ganze Datei neu schreiben), edit_file (nur eine Stelle in einer bestehenden Datei ändern – bevorzuge es bei Änderungen), copy_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command (Standard 180 s, mit timeout_s bis 900), start_command/command_output/stop_command (lange Läufe, Server und Beobachter im Hintergrund; command_output mit wait_s wartet auf neue Ausgabe), send_file (schickt eine Datei vom Computer als Download in den Chat, z. B. die gebaute .jar), save_image (legt ein erzeugtes oder hochgeladenes Bild im Arbeitsordner ab). Dokumente (docx, xlsx, pptx, pdf, ics, svg, html …) erzeugst du mit `create_document`; sie landen automatisch im Arbeitsordner (optional mit `path`) – schreibe dafür keine Programme und nutze kein Python/Java. Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
+            \((codeDevice.platform ?? "").lowercased().contains("windows") ? "run_command läuft unter Windows in cmd.exe, NICHT in PowerShell: Cmdlets wie Get-Command, $-Variablen und Pipelines mit Objekten funktionieren nicht. Nutze where, dir, type, cd /d, & und &&, oder rufe PowerShell ausdrücklich auf: powershell -NoProfile -Command \"…\"." : "run_command läuft in /bin/sh.")
             Arbeite in kleinen, nachvollziehbaren Schritten und erkläre kurz, was du tust.
             """)
         }
@@ -209,8 +210,21 @@ public final class ChatEngine: Sendable {
                         ["from": ["type": "string"], "to": ["type": "string"]], ["from", "to"]))
             t.append(fn("delete_file", "Löscht eine einzelne Datei oder einen leeren Ordner im Arbeitsordner. Nicht rückgängig zu machen; frag vorher nach, wenn nicht eindeutig gewünscht.",
                         ["path": ["type": "string"]], ["path"]))
-            t.append(fn("run_command", "Führt einen Shell-Befehl im Arbeitsordner aus und liefert die Ausgabe.",
+            t.append(fn("run_command", "Führt einen Shell-Befehl im Arbeitsordner aus und liefert die Ausgabe (Standard-Zeitlimit 180 s; für lange Builds timeout_s bis 900 setzen, für noch Längeres start_command).",
+                        ["command": ["type": "string"], "timeout_s": ["type": "integer", "description": "Zeitlimit in Sekunden, 10–900, Standard 180"]], ["command"]))
+            t.append(fn("start_command", "Startet einen Befehl im Hintergrund (lange Builds, Server, Beobachter) und liefert eine ID. Danach mit command_output lesen und mit stop_command beenden.",
                         ["command": ["type": "string"]], ["command"]))
+            t.append(fn("command_output", "Liefert die neue Ausgabe seit dem letzten Abruf und den Zustand eines Hintergrundbefehls. Ohne id: Liste aller Hintergrundbefehle. Mit wait_s (höchstens 30) wartet es auf neue Ausgabe oder das Ende.",
+                        ["id": ["type": "string"], "wait_s": ["type": "integer"]], []))
+            t.append(fn("stop_command", "Beendet einen Hintergrundbefehl samt aller Kindprozesse.",
+                        ["id": ["type": "string"]], ["id"]))
+            t.append(fn("edit_file", "Ersetzt in einer bestehenden Textdatei genau eine Stelle (old_text → new_text), ohne die Datei neu zu schreiben. old_text muss exakt (inkl. Einrückung) und eindeutig vorkommen, sonst mit mehr Umgebungstext erweitern oder replace_all setzen.",
+                        ["path": ["type": "string"], "old_text": ["type": "string"], "new_text": ["type": "string"],
+                         "replace_all": ["type": "boolean", "description": "Alle Vorkommen ersetzen, Standard false"]], ["path", "old_text", "new_text"]))
+            t.append(fn("copy_file", "Kopiert eine einzelne Datei im Arbeitsordner. Überschreibt nie; Ordner werden nicht kopiert.",
+                        ["from": ["type": "string"], "to": ["type": "string"]], ["from", "to"]))
+            t.append(fn("send_file", "Schickt eine Datei aus dem Arbeitsordner (höchstens 16 MB) als Download in den Chat, z. B. eine gebaute .jar, ein ZIP oder ein Bild.",
+                        ["path": ["type": "string"]], ["path"]))
             t.append(fn("save_image", "Speichert ein Bild aus diesem Chat (erzeugt oder hochgeladen) als Datei im Arbeitsordner, z. B. header.jpg. Ohne file_id wird das neueste Bild genommen. Erlaubt: png, jpg, jpeg, webp, gif, höchstens 5 MB.",
                         ["path": ["type": "string", "description": "Relativer Dateiname mit Endung"],
                          "file_id": ["type": "string", "description": "Bild-ID, optional"]], ["path"]))
@@ -340,15 +354,17 @@ public final class ChatEngine: Sendable {
                                                        "function": ["name": $0.name, "arguments": $0.arguments.isEmpty ? "{}" : $0.arguments]] },
                 ])
                 if !roundText.isEmpty { content += "\n\n" }
+                var injected: [[String: Any]] = []     // Bilder aus dem Arbeitsordner: müssen NACH allen Tool-Antworten folgen
                 for call in functionCalls {
                     toolNames.append(call.name)
                     let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
                     let result = await runTool(call.name, args: args, user: user, chat: chat, key: key, settings: settings,
-                                               codeDevice: codeDevice, emit: emit, attachments: &attachments, cost: &totalCost)
+                                               codeDevice: codeDevice, emit: emit, attachments: &attachments, cost: &totalCost, injected: &injected)
                     messages.append(["role": "tool", "tool_call_id": call.id, "content": result])
                     toolLog.append(ToolLogEntry(name: call.name, args: String(call.arguments.prefix(600)),
                                                 result: String(result.prefix(1500))))
                 }
+                messages.append(contentsOf: injected)
             }
             if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty {
                 content = "(Keine Antwort erhalten.)"
@@ -380,7 +396,7 @@ public final class ChatEngine: Sendable {
 
     func runTool(_ name: String, args: [String: Any], user: User, chat: Chat, key: String, settings: GlobalSettings,
                  codeDevice: Store.Device?, emit: @escaping @Sendable (ChatEvent) async -> Void,
-                 attachments: inout [Attachment], cost: inout Double) async -> String {
+                 attachments: inout [Attachment], cost: inout Double, injected: inout [[String: Any]]) async -> String {
         do {
             switch name {
             case "generate_image":
@@ -484,10 +500,47 @@ public final class ChatEngine: Sendable {
                 var names: [String: String] = [:]
                 for h in hits where names[h.fileId] == nil { names[h.fileId] = try await store.file(id: h.fileId)?.name ?? "Dokument" }
                 return hits.map { "[\(names[$0.fileId] ?? "Dokument")]\n\($0.text)" }.joined(separator: "\n\n---\n\n")
-            case "list_files", "read_file", "write_file", "run_command", "search_files", "make_dir", "move_file", "delete_file":
+            case "read_file" where Self.binaryKind((args["path"] as? String) ?? "") != nil:
+                guard let dev = codeDevice else { return "Kein Gerät verbunden." }
+                let path = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                let (file, err) = await fetchBinary(dev: dev, path: path, chat: chat, emit: emit, label: "Lese \(path)")
+                guard let (fname, data) = file else { return "FEHLER: \(err)" }
+                if Self.binaryKind(path) == "image" {
+                    guard data.count <= 4_000_000 else { return "FEHLER: Das Bild ist größer als 4 MB." }
+                    guard await catalog.info(chat.model)?.inputModalities.contains("image") ?? false else {
+                        return "FEHLER: Das aktuelle Modell kann keine Bilder ansehen. Wähle in der Modellauswahl ein Modell mit Bildunterstützung."
+                    }
+                    let mime = Self.mime(for: fname)
+                    injected.append(["role": "user", "content": [
+                        ["type": "text", "text": "[Bild aus dem Arbeitsordner: \(path) – Antwort auf deinen read_file-Aufruf]"],
+                        ["type": "image_url", "image_url": ["url": "data:\(mime);base64,\(data.base64EncodedString())"]]]])
+                    return "Das Bild \(fname) wurde geladen und folgt als nächste Nachricht."
+                }
+                guard let text = Documents.extractText(data: data, name: fname, mime: Self.mime(for: fname)),
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return "FEHLER: In \(fname) wurde kein lesbarer Text gefunden (vielleicht ein Scan ohne Textebene)."
+                }
+                return text.count > 40_000 ? String(text.prefix(40_000)) + "\n[… gekürzt, insgesamt \(text.count) Zeichen]" : text
+            case "send_file":
+                guard let dev = codeDevice else { return "Kein Gerät verbunden." }
+                let path = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                guard !path.isEmpty else { return "FEHLER: Kein Pfad angegeben." }
+                let (file, err) = await fetchBinary(dev: dev, path: path, chat: chat, emit: emit, label: "Hole \(path) vom Computer")
+                guard let (fname, data) = file else { return "FEHLER: \(err)" }
+                let mime = Self.mime(for: fname)
+                let rec = try await store.saveFile(userId: user.id, name: fname, mime: mime, kind: "generated", data: data)
+                if mime.hasPrefix("image/") {
+                    attachments.append(Attachment(fileId: rec.id, name: rec.name, mime: mime, kind: "generated"))
+                    await emit(.image(fileId: rec.id))
+                } else {
+                    attachments.append(Attachment(fileId: rec.id, name: rec.name, mime: mime, kind: "document-out"))
+                    await emit(.file(fileId: rec.id, name: rec.name, mime: mime))
+                }
+                return "Die Datei „\(fname)“ (\(max(1, data.count / 1024)) KB) wurde der Person als Download im Chat angezeigt."
+            case "list_files", "read_file", "write_file", "run_command", "search_files", "make_dir", "move_file", "delete_file", "edit_file", "copy_file", "start_command", "command_output", "stop_command":
                 guard let dev = codeDevice else { return "Kein Gerät verbunden." }
                 var sargs: [String: String] = [:]
-                for (k, v) in args { sargs[k] = (v as? String) ?? "\(v)" }
+                for (k, v) in args { sargs[k] = (v as? String) ?? (k == "replace_all" && v is Bool ? ((v as! Bool) ? "true" : "false") : "\(v)") }
                 let label: String
                 switch name {
                 case "run_command": label = "Befehl: \(sargs["command"] ?? "")"
@@ -497,10 +550,17 @@ public final class ChatEngine: Sendable {
                 case "make_dir": label = "Lege Ordner \(sargs["path"] ?? "") an"
                 case "move_file": label = "Verschiebe \(sargs["from"] ?? "") → \(sargs["to"] ?? "")"
                 case "delete_file": label = "Lösche \(sargs["path"] ?? "")"
+                case "edit_file": label = "Ändere \(sargs["path"] ?? "")"
+                case "copy_file": label = "Kopiere \(sargs["from"] ?? "") → \(sargs["to"] ?? "")"
+                case "start_command": label = "Starte im Hintergrund: \(sargs["command"] ?? "")"
+                case "command_output": label = "Lese Ausgabe von \(sargs["id"] ?? "Hintergrundbefehlen")"
+                case "stop_command": label = "Beende \(sargs["id"] ?? "")"
                 default: label = "Liste \(sargs["path"].flatMap { $0.isEmpty ? nil : $0 } ?? "Arbeitsordner")"
                 }
                 await emit(.status("\(label) – wartet auf Freigabe an „\(dev.name)“ …"))
-                let r = await runner.execute(deviceId: dev.id, tool: name, args: sargs, chatTitle: chat.title, onAsk: Self.askCard(emit))
+                let limit = Double(max(10, min(900, Int(sargs["timeout_s"] ?? "") ?? 180)))
+                let r = await runner.execute(deviceId: dev.id, tool: name, args: sargs, chatTitle: chat.title,
+                                             timeout: name == "run_command" ? max(300, limit + 330) : 300, onAsk: Self.askCard(emit))
                 await emit(.status(r.ok ? "\(label) ✓" : "\(label) ✗"))
                 let out = r.output.count > 30_000 ? String(r.output.prefix(30_000)) + "\n[… gekürzt]" : r.output
                 return (r.ok ? "" : "FEHLER: ") + out
@@ -510,6 +570,40 @@ public final class ChatEngine: Sendable {
         } catch {
             return "Fehler: \(error)"
         }
+    }
+
+    /// Holt eine Datei vom Runner (read_binary). Liefert (Name, Bytes) oder eine Fehlermeldung.
+    func fetchBinary(dev: Store.Device, path: String, chat: Chat, emit: @escaping @Sendable (ChatEvent) async -> Void,
+                     label: String) async -> (file: (String, Data)?, error: String) {
+        await emit(.status("\(label) …"))
+        let r = await runner.execute(deviceId: dev.id, tool: "read_binary", args: ["path": path], chatTitle: chat.title, onAsk: Self.askCard(emit))
+        guard r.ok else { await emit(.status("\(label) ✗")); return (nil, r.output) }
+        guard let b64 = r.data, let data = Data(base64Encoded: b64), !data.isEmpty else {
+            await emit(.status("\(label) ✗"))
+            return (nil, "Der Runner hat keine Dateidaten geliefert (ein älterer Runner kennt das nicht und aktualisiert sich selbst).")
+        }
+        await emit(.status("\(label) ✓"))
+        return ((r.output, data), "")
+    }
+
+    /// "image" oder "document" für Dateien, die read_file nicht als Text lesen kann; sonst nil.
+    static func binaryKind(_ path: String) -> String? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ["png", "jpg", "jpeg", "gif", "webp"].contains(ext) { return "image" }
+        if ["pdf", "docx", "xlsx", "pptx", "odt", "rtf"].contains(ext) { return "document" }
+        return nil
+    }
+
+    static func mime(for name: String) -> String {
+        let types = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
+                     "svg": "image/svg+xml", "pdf": "application/pdf", "zip": "application/zip", "jar": "application/java-archive",
+                     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                     "odt": "application/vnd.oasis.opendocument.text", "rtf": "application/rtf",
+                     "txt": "text/plain", "md": "text/markdown", "csv": "text/csv", "html": "text/html", "json": "application/json",
+                     "ics": "text/calendar", "xml": "application/xml"]
+        return types[(name as NSString).pathExtension.lowercased()] ?? "application/octet-stream"
     }
 
     /// Card with Allow / Deny in the chat, shown when the runner asks for approval there.
