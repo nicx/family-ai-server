@@ -54,6 +54,7 @@ type Config struct {
 	AllowWrites   bool   `json:"allowWrites,omitempty"`   // write files without asking (default: ask)
 	ApproveInChat bool   `json:"approveInChat,omitempty"` // ask in the web chat instead of a popup (set here, never by the server)
 	AllowAll      bool   `json:"allowAll,omitempty"`
+	AutoMode      bool   `json:"autoMode,omitempty"` // writing + build commands without asking, deleting and the rest still ask
 	Insecure      bool   `json:"insecure,omitempty"`
 	NoAutoUpdate  bool   `json:"noAutoUpdate,omitempty"` // default: the runner updates itself from the server
 }
@@ -331,6 +332,8 @@ func describe(job Job, ws *Workspace) (string, string) {
 		return "Datei schreiben", head + "\nDatei: " + a["path"] + "\n\n" + preview
 	case "save_image":
 		return "Bild speichern", head + "\nDatei: " + a["path"] + fmt.Sprintf("\nGröße: ca. %d KB", len(a["data"])*3/4/1024)
+	case "save_file":
+		return "Datei speichern", head + "\nDatei: " + a["path"] + fmt.Sprintf("\nGröße: ca. %d KB", len(a["data"])*3/4/1024)
 	case "read_file":
 		return "Datei lesen", head + "\nDatei: " + a["path"]
 	case "search_files":
@@ -350,17 +353,20 @@ func describe(job Job, ws *Workspace) (string, string) {
 	}
 }
 
-func needsConfirmation(tool string, c Config) bool {
+func needsConfirmation(tool string, c Config) bool { return needsConfirmationFor(tool, nil, c) }
+
+// needsConfirmationFor decides whether the person must approve this job (args are needed for auto mode's command check).
+func needsConfirmationFor(tool string, args map[string]string, c Config) bool {
 	if c.AllowAll {
 		return false
 	}
 	switch tool {
 	case "run_command":
-		return true
+		return !(c.AutoMode && safeCommand(args["command"]))
 	case "delete_file":
-		return true // deleting is always asked, even with AllowWrites
-	case "write_file", "save_image", "make_dir", "move_file":
-		return !c.AllowWrites
+		return true // deleting is always asked, even with AllowWrites or auto mode
+	case "write_file", "save_image", "save_file", "make_dir", "move_file":
+		return !c.AllowWrites && !c.AutoMode
 	default:
 		return false
 	}
@@ -368,7 +374,7 @@ func needsConfirmation(tool string, c Config) bool {
 
 func run(job Job, ws *Workspace, c Config, client *Client) (bool, string) {
 	title, text := describe(job, ws)
-	if needsConfirmation(job.Tool, c) {
+	if needsConfirmationFor(job.Tool, job.Args, c) {
 		allowed, viaChat := false, false
 		if c.ApproveInChat && client != nil {
 			allowed, viaChat = askInChat(client, job, title)
@@ -386,7 +392,7 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string) {
 	}
 	tools := map[string]func(map[string]string) (string, error){
 		"list_files": ws.ListFiles, "read_file": ws.ReadFile,
-		"write_file": ws.WriteFile, "run_command": ws.RunCommand, "save_image": ws.SaveImage,
+		"write_file": ws.WriteFile, "run_command": ws.RunCommand, "save_image": ws.SaveImage, "save_file": ws.SaveFile,
 		"search_files": ws.SearchFiles, "make_dir": ws.MakeDir, "move_file": ws.MoveFile, "delete_file": ws.DeleteFile,
 	}
 	fn, ok := tools[job.Tool]
@@ -421,6 +427,7 @@ func main() {
 	workspace := fs.String("workspace", "", "Arbeitsordner, in dem die KI arbeiten darf")
 	allowWrites := fs.Bool("allow-writes", false, "Dateien im Arbeitsordner ohne Nachfrage schreiben (Standard: nachfragen)")
 	allowAll := fs.Bool("allow-all", false, "NICHTS nachfragen, auch keine Befehle (nicht empfohlen)")
+	auto := fs.Bool("auto", false, "Automatisch: Schreiben und Build-Befehle (java, gradle, mvn …) ohne Nachfrage; Löschen und alles andere fragt")
 	insecure := fs.Bool("insecure", false, "TLS-Zertifikat nicht prüfen (nur zum Testen)")
 	doSetup := fs.Bool("setup", false, "Einrichtung erneut durchlaufen")
 	showVersion := fs.Bool("version", false, "Version anzeigen")
@@ -451,6 +458,9 @@ func main() {
 	}
 	if set["allow-all"] {
 		c.AllowAll = *allowAll
+	}
+	if set["auto"] {
+		c.AutoMode = *auto
 	}
 	if set["insecure"] {
 		c.Insecure = *insecure
@@ -484,6 +494,8 @@ func serve(c Config) {
 	switch {
 	case c.AllowAll:
 		logf("Achtung: --allow-all – die KI darf alles ohne Nachfrage.")
+	case c.AutoMode:
+		logf("Automatisch: Schreiben im Arbeitsordner und Build-Befehle (java, gradle, mvn, git lesen …) ohne Nachfrage. Löschen und alle anderen Befehle fragen weiter.")
 	case c.AllowWrites:
 		logf("Nachfrage vor jedem Befehl. Dateien im Arbeitsordner darf die KI ohne Nachfrage schreiben.")
 	default:

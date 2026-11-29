@@ -633,7 +633,55 @@ function attachmentsEl(atts) {
   return h("div", { class: "attachments" }, atts.map((a) =>
     a.kind === "image" || a.kind === "generated"
       ? h("img", { src: `/api/files/${a.fileId}`, alt: a.name, loading: "lazy", onclick: () => lightbox(`/api/files/${a.fileId}`) })
-      : h("a", { class: "file-chip", href: `/api/files/${a.fileId}`, target: "_blank" }, icon("file"), a.name)));
+      : h("a", { class: "file-chip", href: `/api/files/${a.fileId}`, target: "_blank",
+          onclick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openPreview(a); } }, icon("file"), a.name)));
+}
+
+// Vorschau für Dateien im Chat: PDF/Bild direkt, erzeugte Dokumente als Markdown-Quelltext, Text/CSV, sonst Download.
+async function openPreview(att) {
+  const url = `/api/files/${att.fileId}`;
+  const body = h("div", { class: "viewer-body" }, h("p", { class: "muted" }, "…"));
+  const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const ov = h("div", { class: "viewer", onclick: (e) => { if (e.target === ov) close(); } },
+    h("div", { class: "viewer-panel" },
+      h("div", { class: "viewer-head" }, h("strong", {}, att.name || "Datei"),
+        h("span", { class: "grow" }),
+        h("a", { class: "btn", href: url, download: att.name || "" }, t("download")),
+        h("button", { class: "btn", onclick: close }, t("close"))),
+      body));
+  document.addEventListener("keydown", onKey);
+  document.body.append(ov);
+  const name = (att.name || "").toLowerCase();
+  const mime = att.mime || "";
+  try {
+    if (mime === "application/pdf" || name.endsWith(".pdf")) {
+      body.replaceChildren(h("iframe", { class: "viewer-frame", src: url, title: att.name }));
+      return;
+    }
+    if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg)$/.test(name)) {
+      body.replaceChildren(h("img", { class: "viewer-img", src: url, alt: att.name }));
+      return;
+    }
+    const p = await api("GET", `files/${att.fileId}/preview`);
+    if (p.kind === "md") {
+      const md = h("div", { class: "md" }); md.innerHTML = renderMarkdown(p.text);
+      body.replaceChildren(h("p", { class: "muted small" }, t("previewNote")), md);
+    } else if (p.kind === "html") {
+      body.replaceChildren(h("iframe", { class: "viewer-frame", sandbox: "", srcdoc: p.text, title: att.name }));
+    } else if (p.kind === "csv") {
+      const rows = p.text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(Boolean).slice(0, 500)
+        .map((l) => l.split(l.includes(";") ? ";" : ",").map((c) => c.replace(/^"|"$/g, "").replace(/""/g, '"')));
+      const tbl = h("table", {}, ...rows.map((r, i) => h("tr", {}, ...r.map((c) => h(i ? "td" : "th", {}, c)))));
+      body.replaceChildren(h("div", { class: "md" }, tbl));
+    } else if (p.kind === "text") {
+      body.replaceChildren(h("pre", { class: "viewer-pre" }, p.text));
+    } else {
+      body.replaceChildren(h("p", {}, t("noPreview")));
+    }
+  } catch (e) {
+    body.replaceChildren(h("p", { class: "error-text" }, String(e.message || e)));
+  }
 }
 
 function lightbox(src) {

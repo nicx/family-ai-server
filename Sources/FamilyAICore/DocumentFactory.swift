@@ -10,17 +10,18 @@ public enum DocumentFactory {
     }
 
     public enum DocError: Error, CustomStringConvertible {
-        case unsupported(String), empty, tooLarge
+        case unsupported(String), empty, tooLarge, unusable(String)
         public var description: String {
             switch self {
-            case .unsupported(let f): return "Format „\(f)“ wird nicht unterstützt. Erlaubt: docx, xlsx, pptx, pdf, csv, txt, md."
+            case .unsupported(let f): return "Format „\(f)“ wird nicht unterstützt. Erlaubt: docx, xlsx, pptx, pdf, csv, txt, md, html, ics, svg."
             case .empty: return "Der Inhalt ist leer."
             case .tooLarge: return "Der Inhalt ist zu groß (höchstens 300 000 Zeichen)."
+            case .unusable(let m): return m
             }
         }
     }
 
-    public static let formats = ["docx", "xlsx", "pptx", "pdf", "csv", "txt", "md"]
+    public static let formats = ["docx", "xlsx", "pptx", "pdf", "csv", "txt", "md", "html", "ics", "svg"]
 
     public static func make(format: String, title: String, content: String) throws -> Output {
         let fmt = format.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". "))
@@ -33,6 +34,17 @@ public enum DocumentFactory {
         case "pptx": return Output(data: PptxWriter.build(title: title, blocks: blocks), mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ext: "pptx")
         case "pdf": return Output(data: PdfWriter.build(title: title, blocks: blocks), mime: "application/pdf", ext: "pdf")
         case "csv": return Output(data: Data(("\u{FEFF}" + CsvWriter.build(blocks: blocks, raw: content)).utf8), mime: "text/csv", ext: "csv")
+        case "html": return Output(data: Data(HtmlWriter.build(title: title, blocks: blocks).utf8), mime: "text/html", ext: "html")
+        case "ics":
+            guard let ics = IcsWriter.build(title: title, blocks: blocks) else {
+                throw DocError.unusable("Für einen Kalender brauche ich eine Tabelle mit den Spalten Titel | Beginn | Ende (optional Ort, Beschreibung, Wiederholung); Datum als 2026-12-05 14:00 oder 05.12.2026 14:00.")
+            }
+            return Output(data: Data(ics.utf8), mime: "text/calendar", ext: "ics")
+        case "svg":
+            guard let svg = ChartWriter.build(title: title, blocks: blocks, raw: content) else {
+                throw DocError.unusable("Für ein Diagramm brauche ich eine Tabelle: erste Spalte = Beschriftung, weitere Spalten = Zahlenreihen. Optional als erste Zeile „Diagramm: balken“, „linie“ oder „kreis“.")
+            }
+            return Output(data: Data(svg.utf8), mime: "image/svg+xml", ext: "svg")
         case "txt", "md":
             return Output(data: Data(content.utf8), mime: fmt == "md" ? "text/markdown" : "text/plain", ext: fmt)
         default: throw DocError.unsupported(format)

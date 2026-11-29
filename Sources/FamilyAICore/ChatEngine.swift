@@ -130,7 +130,7 @@ public final class ChatEngine: Sendable {
         if let codeDevice {
             lines.append("""
             Du arbeitest als Programmier-Assistent auf dem Computer „\(codeDevice.name)“ der Person (Arbeitsordner: \(codeDevice.workspace ?? "unbekannt"), System: \(codeDevice.platform ?? "unbekannt")).
-            Werkzeuge: list_files, read_file, search_files (Dateinamen und Text in Dateien suchen), write_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command, save_image (legt ein erzeugtes oder hochgeladenes Bild als Datei im Arbeitsordner ab; write_file kann nur Text). Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
+            Werkzeuge: list_files, read_file, search_files (Dateinamen und Text in Dateien suchen), write_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command, save_image (legt ein erzeugtes oder hochgeladenes Bild als Datei im Arbeitsordner ab; write_file kann nur Text). Dokumente (docx, xlsx, pptx, pdf, ics, svg, html …) erzeugst du mit `create_document`; sie landen automatisch im Arbeitsordner (optional mit `path`) – schreibe dafür keine Programme und nutze kein Python/Java. Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
             Arbeite in kleinen, nachvollziehbaren Schritten und erkläre kurz, was du tust.
             """)
         }
@@ -156,10 +156,11 @@ public final class ChatEngine: Sendable {
                         ["prompt": ["type": "string", "description": "Ausführliche Bildbeschreibung, am besten auf Englisch"],
                          "aspect_ratio": ["type": "string", "description": "Optional, z.B. 1:1, 16:9, 9:16"]], ["prompt"]))
         }
-        t.append(fn("create_document", "Erzeugt eine Datei (docx, xlsx, pptx, pdf, csv, txt, md) auf dem Server und zeigt sie als Download im Chat. Der Inhalt wird als Markdown geschrieben: # Überschrift (1–3 Ebenen), Absätze, **fett**, *kursiv*, - Aufzählung (eingerückt = Unterpunkt), 1. Nummerierung, | Tabellen | mit | Kopfzeile |, --- Trennlinie, <pagebreak> Seitenumbruch. xlsx: jede Markdown-Tabelle wird ein Tabellenblatt (der Name steht in der Überschrift davor), Zellen mit = am Anfang sind Formeln (z. B. =SUM(B2:B5)), Zahlen werden als Zahlen gespeichert. pptx: jede Überschrift der Ebene 1 oder 2 beginnt eine neue Folie, darunter Stichpunkte oder Tabellen; die erste Folie mit nur einem Absatz wird zur Titelfolie.",
+        t.append(fn("create_document", "Erzeugt eine Datei (docx, xlsx, pptx, pdf, csv, txt, md, html, ics, svg) auf dem Server und zeigt sie als Download im Chat. Der Inhalt wird als Markdown geschrieben: # Überschrift (1–3 Ebenen), Absätze, **fett**, *kursiv*, - Aufzählung (eingerückt = Unterpunkt), 1. Nummerierung, | Tabellen | mit | Kopfzeile |, --- Trennlinie, <pagebreak> Seitenumbruch. xlsx: jede Markdown-Tabelle wird ein Tabellenblatt (der Name steht in der Überschrift davor), Zellen mit = am Anfang sind Formeln (z. B. =SUM(B2:B5)), Zahlen werden als Zahlen gespeichert. pptx: jede Überschrift der Ebene 1 oder 2 beginnt eine neue Folie, darunter Stichpunkte oder Tabellen; die erste Folie mit nur einem Absatz wird zur Titelfolie. ics (Kalender): Tabelle mit Titel | Beginn | Ende | Ort | Beschreibung | Wiederholung (täglich/wöchentlich/monatlich/jährlich), Datum als 2026-12-05 14:00 oder 05.12.2026 14:00, ohne Uhrzeit = ganztägig. svg (Diagramm): Tabelle mit Beschriftung in der ersten und Zahlen in den weiteren Spalten; erste Zeile optional „Diagramm: balken“, „linie“ oder „kreis“. html: Webseite mit denselben Markdown-Regeln.",
                     ["format": ["type": "string", "enum": DocumentFactory.formats, "description": "Dateiformat"],
                      "title": ["type": "string", "description": "Titel des Dokuments"],
                      "filename": ["type": "string", "description": "Dateiname ohne Endung, optional"],
+                     "path": ["type": "string", "description": "Nur im Programmier-Modus: relativer Zielpfad im Arbeitsordner, z. B. Lernen/KA1.docx; ohne Angabe landet die Datei im Arbeitsordner selbst"],
                      "content": ["type": "string", "description": "Inhalt als Markdown"]], ["format", "content"]))
         if user.profile.memory {
             t.append(fn("remember", "Speichert einen dauerhaften Fakt über die Person im Gedächtnis.",
@@ -382,10 +383,28 @@ public final class ChatEngine: Sendable {
                 await emit(.status("Erstelle Dokument …"))
                 let out = try DocumentFactory.make(format: format, title: title, content: content)
                 let name = DocumentFactory.fileName((args["filename"] as? String) ?? "", title: title, ext: out.ext)
-                let rec = try await store.saveFile(userId: user.id, name: name, mime: out.mime, kind: "generated", data: out.data)
+                let rec = try await store.saveFile(userId: user.id, name: name, mime: out.mime, kind: "generated", data: out.data,
+                                                  text: ["docx", "xlsx", "pptx", "pdf", "md", "html", "csv", "txt", "ics"].contains(out.ext) ? content : nil)   // Quelltext für die Vorschau
                 attachments.append(Attachment(fileId: rec.id, name: rec.name, mime: out.mime, kind: "document-out"))
                 await emit(.file(fileId: rec.id, name: rec.name, mime: out.mime))
-                return "Die Datei „\(rec.name)“ wurde erzeugt und der Person als Download angezeigt. Wiederhole den Inhalt nicht; sag nur kurz, was in der Datei steht."
+                var note = ""
+                if let dev = codeDevice {
+                    // Im Programmier-Modus zusätzlich im Arbeitsordner ablegen (Runner fragt wie bei write_file nach)
+                    var path = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                    if path.isEmpty { path = rec.name }
+                    else if (path as NSString).pathExtension.lowercased() != out.ext { path += "." + out.ext }
+                    if out.data.count > 9_000_000 {
+                        note = " Lokal gespeichert wurde nichts: die Datei ist zu groß (über 9 MB)."
+                    } else {
+                        await emit(.status("Speichere \(path) – wartet auf Freigabe an „\(dev.name)“ …"))
+                        let r = await runner.execute(deviceId: dev.id, tool: "save_file",
+                                                     args: ["path": path, "data": out.data.base64EncodedString()], chatTitle: chat.title,
+                                                     onAsk: Self.askCard(emit))
+                        await emit(.status(r.ok ? "\(r.output) ✓" : "Speichern von \(path) ✗"))
+                        note = r.ok ? " Lokal im Arbeitsordner: \(r.output)." : " Lokal speichern ist fehlgeschlagen: \(r.output) (Download im Chat gibt es trotzdem; ein älterer Runner kennt save_file nicht und aktualisiert sich selbst)."
+                    }
+                }
+                return "Die Datei „\(rec.name)“ wurde erzeugt und der Person als Download angezeigt." + note + " Wiederhole den Inhalt nicht; sag nur kurz, was in der Datei steht."
             case "save_image":
                 guard let dev = codeDevice else { return "Kein Gerät verbunden." }
                 let path = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespaces)

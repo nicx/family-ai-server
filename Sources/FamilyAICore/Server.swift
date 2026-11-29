@@ -632,6 +632,26 @@ public final class FamilyServer: Sendable {
             return HTTP.data(data, mime: f.mime, headers: h)
         }
 
+        // Vorschau für den Viewer: Markdown-Quelltext erzeugter Dokumente, sonst Text/CSV/…; alles andere zeigt der Browser selbst.
+        api.get("files/:id/preview") { [self] request, context in
+            let s = try await session(request)
+            guard let f = try await store.file(id: try context.parameters.require("id")),
+                  try await canRead(viewer: s.user, ownerId: f.userId) else { throw APIError.notFound }
+            var kind = "none", text = ""
+            if f.kind == "generated", let t = try await store.fileText(id: f.id), !t.isEmpty {
+                kind = f.name.lowercased().hasSuffix(".csv") ? "csv" : (f.name.lowercased().hasSuffix(".html") ? "html" : "md")
+                if f.name.lowercased().hasSuffix(".txt") || f.name.lowercased().hasSuffix(".ics") { kind = "text" }
+                text = t
+            } else if let t = try await store.fileText(id: f.id), !t.isEmpty {
+                kind = "text"; text = t        // aus Uploads (Word, Excel, PDF …) extrahierter Text
+            } else if f.size <= 1_000_000, f.mime.hasPrefix("text/") || ["application/json", "application/xml"].contains(f.mime),
+                      let data = try? Data(contentsOf: store.filePath(id: f.id)), let t = String(data: data, encoding: .utf8) {
+                kind = f.mime == "text/csv" ? "csv" : "text"; text = t
+            }
+            if text.count > 400_000 { text = String(text.prefix(400_000)) }
+            return HTTP.json(["name": f.name, "mime": f.mime, "kind": kind, "text": text])
+        }
+
         api.get("documents") { [self] request, _ in
             let s = try await session(request)
             return HTTP.encodable(try await store.documents(userId: s.user.id))

@@ -38,7 +38,7 @@ struct FamilyAICoreTests {
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         await t.testRunnerHubRoundtrip()
         t.testRunnerDescribeNewTools()
-        t.testDocumentFactory()
+        t.testDocumentFactory(); t.testDocumentFactoryExtra()
         await t.testRunnerApprovalInChat()
         await t.testStreaming()
         print("\(checks) Prüfungen, \(failures) Fehler")
@@ -394,7 +394,7 @@ struct FamilyAICoreTests {
     """
 
     func testDocumentFactory() {
-        for fmt in DocumentFactory.formats {
+        for fmt in DocumentFactory.formats where fmt != "ics" && fmt != "svg" {   // ics/svg brauchen eigene Tabellen (testDocumentFactoryExtra)
             do {
                 let out = try DocumentFactory.make(format: fmt, title: "Test", content: Self.sampleMarkdown)
                 check(out.data.count > 20, "\(fmt) nicht leer")
@@ -425,6 +425,37 @@ struct FamilyAICoreTests {
         XCTAssertEqual(XlsxWriter.col(0), "A"); XCTAssertEqual(XlsxWriter.col(26), "AA")
         XCTAssertEqual(XlsxWriter.number("3,5"), 3.5); XCTAssertEqual(XlsxWriter.number("1.250,75"), 1250.75)
         XCTAssertNil(XlsxWriter.number("0123")); XCTAssertNil(XlsxWriter.number("abc"))
+    }
+
+    static let chartMarkdown = "Diagramm: balken\n\n| Fach | Max | Hanna |\n|---|---|---|\n| Mathe | 2,5 | 1,7 |\n| Deutsch | 3 | 2 |\n| Physik | 1,5 | 3,5 |\n"
+    static let icsMarkdown = "| Titel | Beginn | Ende | Ort | Wiederholung |\n|---|---|---|---|---|\n| Physik KA 1 | 2026-12-03 | | Schule | |\n| Training, Halle 2 | 05.12.2026 17:30 | 05.12.2026 19:00 | Sporthalle | wöchentlich |\n"
+
+    func testDocumentFactoryExtra() {
+        do {
+            let svg = try DocumentFactory.make(format: "svg", title: "Noten", content: Self.chartMarkdown)
+            let t = String(decoding: svg.data, as: UTF8.self)
+            check(t.hasPrefix("<svg") && t.contains("Mathe") && t.contains("2,5") && t.hasSuffix("</svg>\n"), "svg Balken")
+            for kind in ["linie", "kreis"] {
+                let o = try DocumentFactory.make(format: "svg", title: "", content: Self.chartMarkdown.replacingOccurrences(of: "balken", with: kind))
+                check(String(decoding: o.data, as: UTF8.self).contains("<svg"), "svg \(kind)")
+            }
+            let ics = String(decoding: try DocumentFactory.make(format: "ics", title: "Schule", content: Self.icsMarkdown).data, as: UTF8.self)
+            check(ics.contains("BEGIN:VCALENDAR") && ics.contains("DTSTART;VALUE=DATE:20261203") && ics.contains("DTEND;VALUE=DATE:20261204"), "ics ganztägig, Ende exklusiv")
+            check(ics.contains("DTSTART:20261205T173000") && ics.contains("DTEND:20261205T190000") && ics.contains("RRULE:FREQ=WEEKLY"), "ics mit Uhrzeit und Wiederholung")
+            check(ics.contains("SUMMARY:Training\\, Halle 2") && ics.contains("\r\n"), "ics Maskierung und CRLF")
+            let html = String(decoding: try DocumentFactory.make(format: "html", title: "T", content: Self.sampleMarkdown).data, as: UTF8.self)
+            check(html.contains("<h1>") && html.contains("<table>") && html.contains("<ol>") && html.contains("<ul>") && html.contains("<strong>wichtiger</strong>"), "html")
+            check(!html.contains("<script"), "html ohne Skript")
+            if let dir = ProcessInfo.processInfo.environment["FAMILY_AI_DOC_OUT"] {
+                try? svg.data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("test.svg"))
+                try? Data(ics.utf8).write(to: URL(fileURLWithPath: dir).appendingPathComponent("test.ics"))
+                try? Data(html.utf8).write(to: URL(fileURLWithPath: dir).appendingPathComponent("test.html"))
+            }
+        } catch { check(false, "Extra-Formate: \(error)") }
+        check((try? DocumentFactory.make(format: "ics", title: "", content: "nur Text")) == nil, "ics ohne Tabelle wird abgelehnt")
+        check((try? DocumentFactory.make(format: "svg", title: "", content: "nur Text")) == nil, "svg ohne Tabelle wird abgelehnt")
+        let esc = HtmlWriter.build(title: "<b>", blocks: Markdown.parse("<script>alert(1)</script>"))
+        check(!esc.contains("<script>") && esc.contains("&lt;script&gt;"), "html maskiert Eingaben")
     }
 
     func testDataURL() {

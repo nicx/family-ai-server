@@ -290,3 +290,64 @@ func TestSwapFile(t *testing.T) {
 		t.Fatal("tmp must be gone")
 	}
 }
+
+func TestSaveFile(t *testing.T) {
+	ws := newWS(t)
+	enc := base64.StdEncoding.EncodeToString
+	zipData := []byte("PK\x03\x04rest")
+	out, err := ws.SaveFile(map[string]string{"path": "Lernen/KA1.docx", "data": enc(zipData)})
+	if err != nil || !strings.Contains(out, "KA1.docx") {
+		t.Fatalf("docx: %v %q", err, out)
+	}
+	out, err = ws.SaveFile(map[string]string{"path": "Lernen/KA1.docx", "data": enc(zipData)})
+	if err != nil || !strings.Contains(out, "KA1 (2).docx") {
+		t.Fatalf("existing file must not be overwritten: %v %q", err, out)
+	}
+	if _, err := ws.SaveFile(map[string]string{"path": "x.docx", "data": enc([]byte("kein zip"))}); err == nil {
+		t.Fatal("fake docx accepted")
+	}
+	if _, err := ws.SaveFile(map[string]string{"path": "x.exe", "data": enc(zipData)}); err == nil {
+		t.Fatal("exe accepted")
+	}
+	if _, err := ws.SaveFile(map[string]string{"path": "../out.pdf", "data": enc([]byte("%PDF-1.4"))}); err == nil {
+		t.Fatal("path escape accepted")
+	}
+	if _, err := ws.SaveFile(map[string]string{"path": "a.txt", "data": enc([]byte("a\x00b"))}); err == nil {
+		t.Fatal("binary text accepted")
+	}
+	if _, err := ws.SaveFile(map[string]string{"path": "a.csv", "data": enc([]byte("a;b\n1;2\n"))}); err != nil {
+		t.Fatal(err)
+	}
+	if !needsConfirmation("save_file", Config{}) || needsConfirmation("save_file", Config{AllowWrites: true}) {
+		t.Fatal("save_file asks like write_file")
+	}
+}
+
+func TestAutoMode(t *testing.T) {
+	auto := Config{AutoMode: true}
+	yes := []string{"gradle build", ".\\gradlew.bat build", "./mvnw -q package && dir", "cd TimeBanPlugin && gradle.bat build", "java -version & javac -version",
+		"where java & where mvn", "git status", "git log --oneline", "mvn -v | echo ok"}
+	no := []string{"del /s /q *", "rm -rf x", "powershell -c 1", "python x.py", "gradle build > out.txt", "gradle build & del a.txt", "echo a & curl http://x",
+		"git push", "git commit -m x", "cd .. && gradle build", "cd C:\\ && dir", "C:\\tools\\gradle.bat build", "..\\x.exe", "dir %USERPROFILE%", "java $(evil)", "gradle build `x`", "type secret.txt", "", "   "}
+	for _, c := range yes {
+		if !safeCommand(c) || needsConfirmationFor("run_command", map[string]string{"command": c}, auto) {
+			t.Errorf("should run without asking: %q", c)
+		}
+	}
+	for _, c := range no {
+		if safeCommand(c) || !needsConfirmationFor("run_command", map[string]string{"command": c}, auto) {
+			t.Errorf("must ask: %q", c)
+		}
+	}
+	if !needsConfirmationFor("run_command", map[string]string{"command": "gradle build"}, Config{}) {
+		t.Error("without auto mode every command asks")
+	}
+	if !needsConfirmationFor("delete_file", nil, auto) {
+		t.Error("delete always asks in auto mode")
+	}
+	for _, tool := range []string{"write_file", "save_file", "save_image", "make_dir", "move_file"} {
+		if needsConfirmationFor(tool, nil, auto) {
+			t.Errorf("%s should not ask in auto mode", tool)
+		}
+	}
+}

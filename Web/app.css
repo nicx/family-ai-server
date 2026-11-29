@@ -312,3 +312,14 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .ctx-menu button { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: none; background: none; border-radius: 8px; font-size: 14px; color: var(--text); cursor: pointer; text-align: left; }
 .ctx-menu button:hover { background: var(--surface-2); }
 .ctx-menu button.danger { color: var(--danger, #d33); }
+
+/* Datei-Vorschau */
+.viewer { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 95; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.viewer-panel { background: var(--bg); color: var(--text); border-radius: 14px; width: min(980px, 100%); height: min(90vh, 100%); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+.viewer-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.viewer-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-head .grow { flex: 1; }
+.viewer-body { flex: 1; overflow: auto; padding: 14px 18px; }
+.viewer-frame { width: 100%; height: 100%; min-height: 60vh; border: 0; background: #fff; border-radius: 8px; }
+.viewer-img { max-width: 100%; display: block; margin: 0 auto; border-radius: 8px; background: #fff; }
+.viewer-pre { white-space: pre-wrap; word-break: break-word; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 0; }

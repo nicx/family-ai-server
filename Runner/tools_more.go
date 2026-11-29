@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -169,4 +171,70 @@ func (w *Workspace) DeleteFile(args map[string]string) (string, error) {
 		return "", err
 	}
 	return "Gelöscht: " + w.display(p), nil
+}
+
+// saveFileExts are the document types save_file may create (besides the images save_image knows).
+var saveFileExts = map[string]string{
+	".docx": "zip", ".xlsx": "zip", ".pptx": "zip", ".pdf": "pdf",
+	".csv": "text", ".txt": "text", ".md": "text", ".html": "text", ".ics": "text", ".svg": "text",
+	".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".gif": "image",
+}
+
+const maxSaveFileBytes = 12 << 20
+
+// SaveFile writes a finished document made by the server (base64 in args["data"]) into the workspace.
+// It never overwrites: an existing name gets " (2)", " (3)", … and the result names the real file.
+func (w *Workspace) SaveFile(args map[string]string) (string, error) {
+	p, err := w.Resolve(args["path"])
+	if err != nil {
+		return "", err
+	}
+	kind, ok := saveFileExts[strings.ToLower(filepath.Ext(p))]
+	if !ok {
+		return "", errors.New("Dateityp nicht erlaubt (docx, xlsx, pptx, pdf, csv, txt, md, html, ics, svg, Bilder)")
+	}
+	data, err := base64.StdEncoding.DecodeString(args["data"])
+	if err != nil || len(data) == 0 {
+		return "", errors.New("Dateidaten unlesbar")
+	}
+	if len(data) > maxSaveFileBytes {
+		return "", errors.New("Datei zu groß")
+	}
+	switch kind {
+	case "zip":
+		if len(data) < 4 || string(data[:4]) != "PK\x03\x04" {
+			return "", errors.New("Die Daten sind kein Office-Dokument")
+		}
+	case "pdf":
+		if len(data) < 5 || string(data[:5]) != "%PDF-" {
+			return "", errors.New("Die Daten sind kein PDF")
+		}
+	case "image":
+		if !looksLikeImage(data) {
+			return "", errors.New("Die Daten sind kein Bild")
+		}
+	default:
+		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+			return "", errors.New("Die Daten sind kein Text")
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", err
+	}
+	ext := filepath.Ext(p)
+	base := strings.TrimSuffix(p, ext)
+	final := p
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(final); os.IsNotExist(err) {
+			break
+		}
+		if i > 99 {
+			return "", errors.New("Zu viele gleichnamige Dateien")
+		}
+		final = fmt.Sprintf("%s (%d)%s", base, i, ext)
+	}
+	if err := os.WriteFile(final, data, 0o644); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Datei gespeichert: %s (%d B)", w.display(final), len(data)), nil
 }
