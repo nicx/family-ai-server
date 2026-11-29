@@ -51,6 +51,16 @@ public enum DocumentFactory {
         }
     }
 
+    /// „Lernzettel.docx“ → „Lernzettel (2)“, „Lernzettel (2).docx“ → „Lernzettel (3)“ (Name der nächsten Fassung, ohne Endung).
+    public static func nextVersionName(of fileName: String) -> String {
+        let base = (fileName as NSString).deletingPathExtension
+        if let r = base.range(of: #" \((\d+)\)$"#, options: .regularExpression),
+           let n = Int(base[r].filter(\.isNumber)) {
+            return "\(base[..<r.lowerBound]) (\(n + 1))"
+        }
+        return "\(base) (2)"
+    }
+
     /// Dateiname ohne Pfadtricks, mit passender Endung.
     public static func fileName(_ wanted: String, title: String, ext: String) -> String {
         var base = wanted.isEmpty ? title : wanted
