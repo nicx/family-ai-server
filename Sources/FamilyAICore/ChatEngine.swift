@@ -348,7 +348,10 @@ public final class ChatEngine: Sendable {
             var round = 0
             while round < Self.maxRounds {
                 round += 1
-                var body: [String: Any] = ["model": chat.model, "messages": messages, "user": Self.pseudonym(user.id)]
+                // Ohne Obergrenze reserviert OpenRouter die größtmögliche Ausgabe (z. B. 65 536 Tokens) im Voraus und lehnt die
+                // Anfrage mit 402 ab, wenn das Restguthaben des Schlüssels dafür nicht reicht, obwohl die Antwort viel kürzer wäre.
+                var body: [String: Any] = ["model": chat.model, "messages": messages, "user": Self.pseudonym(user.id),
+                                           "max_tokens": chat.mode == "code" ? 32_000 : 24_000]
                 if !toolDefs.isEmpty { body["tools"] = toolDefs }
                 if imageOut { body["modalities"] = ["image", "text"] }
                 var roundText = ""
@@ -406,8 +409,12 @@ public final class ChatEngine: Sendable {
         } catch is CancellationError {
             meta.error = "Abgebrochen"
         } catch {
-            meta.error = "\(error)"
-            await emit(.error("\(error)"))
+            var text = "\(error)"
+            if let e = error as? OpenRouterError, e.status == 402 {
+                text += "\n\nDas Guthaben bzw. das Monatslimit des OpenRouter-Schlüssels dieser Person ist (fast) aufgebraucht. Ein Elternteil kann das Limit bei OpenRouter erhöhen."
+            }
+            meta.error = text
+            await emit(.error(text))
         }
         meta.cost = totalCost > 0 ? totalCost : nil
         meta.sources = sources.isEmpty ? nil : sources

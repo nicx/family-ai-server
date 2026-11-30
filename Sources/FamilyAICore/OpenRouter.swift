@@ -105,6 +105,12 @@ public final class OpenRouter: Sendable {
 
     // MARK: - Chat (streaming)
 
+    /// Liest aus „…can only afford 54797…“ die noch bezahlbare Token-Zahl.
+    static func affordableTokens(_ message: String) -> Int? {
+        guard let r = message.range(of: "can only afford ") else { return nil }
+        return Int(message[r.upperBound...].prefix { $0.isNumber })
+    }
+
     /// Streams a chat completion. `body` is the full OpenAI-style request (without `stream`).
     public func streamChat(key: String, body: [String: Any]) -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
@@ -112,12 +118,25 @@ public final class OpenRouter: Sendable {
                 do {
                     var b = body
                     b["stream"] = true
-                    let req = try request("chat/completions", key: key, json: b)
-                    let (status, lines) = try await openLineStream(req)
+                    var req = try request("chat/completions", key: key, json: b)
+                    var (status, lines) = try await openLineStream(req)
                     if !(200..<300).contains(status) {
                         var text = ""
                         for try await line in lines { text += line + "\n"; if text.utf8.count > 20000 { break } }
-                        throw OpenRouterError(status: status, message: Self.errorMessage(Data(text.utf8)))
+                        let message = Self.errorMessage(Data(text.utf8))
+                        // 402 „can only afford N“: Restguthaben (z. B. Monatslimit des Schlüssels) reicht für die reservierten
+                        // Ausgabe-Tokens nicht – einmal mit dem, was noch bezahlbar ist, erneut versuchen
+                        guard status == 402, let n = Self.affordableTokens(message), n >= 500 else {
+                            throw OpenRouterError(status: status, message: message)
+                        }
+                        b["max_tokens"] = n - n / 10
+                        req = try request("chat/completions", key: key, json: b)
+                        (status, lines) = try await openLineStream(req)
+                        if !(200..<300).contains(status) {
+                            var t2 = ""
+                            for try await line in lines { t2 += line + "\n"; if t2.utf8.count > 20000 { break } }
+                            throw OpenRouterError(status: status, message: Self.errorMessage(Data(t2.utf8)))
+                        }
                     }
                     var calls: [Int: ToolCall] = [:]
                     var finish: String?

@@ -33,7 +33,7 @@ struct FamilyAICoreTests {
     }
     static func runAll() async {
         let t = FamilyAICoreTests()
-        t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL(); t.testDownscaledJPEG(); t.testCompactionSplit()
+        t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL(); t.testDownscaledJPEG(); t.testCompactionSplit(); t.testAffordable()
         t.testMailCurlConfig(); t.testSettingsDefaults(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         do { try await t.testCompactionFlow() } catch { check(false, "Komprimierung: \(error)") }
@@ -634,6 +634,11 @@ struct FamilyAICoreTests {
         let shortened = Array(history.prefix(10))
         let r3 = await ChatCompaction.prepare(store: store, router: router, key: "k", chat: chat, history: shortened, model: "ok", userPseudonym: "p", emit: { _ in })
         check(r3.summary == nil && r3.live.count == 10, "Zusammenfassung verfällt bei geändertem Verlauf")
+    }
+
+    func testAffordable() {
+        check(OpenRouter.affordableTokens("This request requires more credits. You requested up to 65536 tokens, but can only afford 54797. To increase") == 54797, "bezahlbare Tokens erkannt")
+        check(OpenRouter.affordableTokens("anderer Fehler") == nil, "ohne Hinweis nil")
     }
 
     func testDataURL() {
