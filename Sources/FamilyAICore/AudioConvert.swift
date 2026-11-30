@@ -31,6 +31,27 @@ enum AudioConvert {
         return (data, "m4a")
     }
 
+    /// Shrinks big photos (phone camera: 12 MP, 3–4 MB) to at most `maxSide` pixels on the long edge as JPEG.
+    /// Vision models scale down to about this size anyway; without it every follow-up message re-sends all earlier
+    /// photos of the chat in full, which made requests with two photos fail (OpenRouter 400). nil = leave unchanged
+    /// (small image, no ImageIO on Linux, or decoding failed).
+    static func downscaledJPEG(_ data: Data, maxSide: Int = 1568) -> Data? {
+        #if canImport(ImageIO)
+        guard data.count > 300_000, let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: maxSide]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        guard CGImageDestinationFinalize(dest), out.length < data.count else { return nil }
+        return out as Data
+        #else
+        return nil
+        #endif
+    }
+
     /// iPhone photos (HEIC) are converted to JPEG, as most models do not read HEIC.
     static func heicToJPEG(_ data: Data) -> Data? {
         #if canImport(ImageIO)

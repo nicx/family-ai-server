@@ -19,6 +19,7 @@ Everything else stays local on the server: accounts and passwords, passkeys, all
 | Chat titles | the first message of the chat |
 | Reading links (`fetch_url`) | the **server** fetches the public page itself (internal addresses are blocked); the page text then goes to the model as part of the chat |
 | Files read through the runner | when the AI reads a PDF, Word, Excel, PowerPoint or image from the workspace, its text or image goes to the model as part of the chat |
+| Summary of very long chats | automatic, from about 50,000 tokens: the older part of the chat (text only; uploaded files and images only as references) goes to the model once to be summarised, sent with the key of the person chatting. The messages themselves stay unchanged on your server |
 | Parent weekly report | on a parent's click only: shortened excerpts of the child's chats of the last days (first name only), sent with the **parent's** key |
 
 **Not** sent: surname and family name, passwords, e-mail addresses, account and admin data, other people's chats and the backups.

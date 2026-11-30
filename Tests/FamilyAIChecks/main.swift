@@ -33,9 +33,10 @@ struct FamilyAICoreTests {
     }
     static func runAll() async {
         let t = FamilyAICoreTests()
-        t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL()
+        t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL(); t.testDownscaledJPEG(); t.testCompactionSplit()
         t.testMailCurlConfig(); t.testSettingsDefaults(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
+        do { try await t.testCompactionFlow() } catch { check(false, "Komprimierung: \(error)") }
         await t.testRunnerHubRoundtrip()
         t.testRunnerDescribeNewTools()
         t.testDocumentFactory(); t.testDocumentFactoryExtra(); t.testCalculator(); t.testWebFetchGuards(); t.testLearningMode(); t.testRunnerFileTools()
@@ -556,6 +557,83 @@ struct FamilyAICoreTests {
         }
         let r = RunnerHub.JobResult(ok: true, output: "x")
         check(r.data == nil, "JobResult ohne Daten")
+    }
+
+    func testDownscaledJPEG() {
+        #if canImport(ImageIO)
+        // Echtes Handyfoto (12 MP) aus dem Datenordner, falls vorhanden; sonst nur der Kleinbild-Fall
+        let small = Data(repeating: 1, count: 1000)
+        check(AudioConvert.downscaledJPEG(small) == nil, "kleines Bild bleibt unverändert")
+        let photo = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Family AI Server/data/files/a52d999f-5065-484a-b381-73b59d618030")
+        if let d = try? Data(contentsOf: photo), let out = AudioConvert.downscaledJPEG(d) {
+            check(out.count < 1_000_000 && out.count < d.count / 3, "Foto auf unter 1 MB verkleinert (\(d.count) → \(out.count))")
+            check(out.prefix(2) == Data([0xFF, 0xD8]), "Ergebnis ist JPEG")
+        }
+        #endif
+    }
+
+    func testCompactionSplit() {
+        func msg(_ i: Int, _ role: String, _ n: Int, _ att: [Attachment] = []) -> Message {
+            Message(id: "m\(i)", chatId: "c", role: role, content: String(repeating: "x", count: n), attachments: att, meta: MessageMeta(), createdAt: Double(i))
+        }
+        // kurzer Chat: nie zusammenfassen
+        let short = (0..<20).map { msg($0, $0 % 2 == 0 ? "user" : "assistant", 300) }
+        check(ChatCompaction.split(live: short, summaryTokens: 0) == nil, "kurzer Chat bleibt unverändert")
+        // langer Chat: 60 Nachrichten à ~3000 Zeichen = ~60.000 Token
+        let long = (0..<60).map { msg($0, $0 % 2 == 0 ? "user" : "assistant", 3000) }
+        guard let cut = ChatCompaction.split(live: long, summaryTokens: 0) else { check(false, "langer Chat wird zusammengefasst"); return }
+        check(long[cut].role == "user", "wörtlicher Teil beginnt mit Nutzernachricht")
+        check(long.count - cut >= ChatCompaction.minRecentMessages, "mindestens \(ChatCompaction.minRecentMessages) jüngste Nachrichten bleiben")
+        check(long[cut...].map(ChatCompaction.tokens).reduce(0, +) >= ChatCompaction.keepRecentTokens, "mindestens 15.000 Token jüngster Verlauf bleiben")
+        check(cut > 0 && cut < long.count, "Schnitt liegt im Verlauf")
+        // Verweise statt Dateiinhalt
+        let t = ChatCompaction.transcript([msg(1, "user", 5, [Attachment(fileId: "F1", name: "a.pdf", mime: "application/pdf", kind: "document")])])
+        check(t.contains("F1") && t.contains("read_document"), "Datei steht als Verweis mit file_id im Text")
+        // Nur ein Teil auf einmal bei riesigem Verlauf
+        let huge = (0..<400).map { msg($0, $0 % 2 == 0 ? "user" : "assistant", 3000) }
+        if let c2 = ChatCompaction.split(live: huge, summaryTokens: 0) {
+            check(huge[..<c2].map(ChatCompaction.tokens).reduce(0, +) <= ChatCompaction.maxHeadTokens, "höchstens 120.000 Token auf einmal")
+        } else { check(false, "riesiger Chat wird zusammengefasst") }
+    }
+
+    /// Nur mit Mock-OpenRouter: FAMILY_AI_COMPACTION_MOCK=http://127.0.0.1:18320
+    func testCompactionFlow() async throws {
+        guard let mock = ProcessInfo.processInfo.environment["FAMILY_AI_COMPACTION_MOCK"], let url = URL(string: mock) else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("family-ai-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try await Store(dataDir: dir)
+        let u = try await store.createUser(username: "K", displayName: "K", role: .child, passwordHash: "h", profile: Profile.defaults(for: .child))
+        let chat = try await store.createChat(userId: u.id, title: "T", model: "m", mode: "chat", deviceId: nil)
+        var history: [Message] = []
+        for i in 0..<60 {
+            let m = Message(id: "msg\(i)", chatId: chat.id, role: i % 2 == 0 ? "user" : "assistant",
+                            content: "Nachricht \(i): " + String(repeating: "x", count: 3000), attachments: [], meta: MessageMeta(), createdAt: Double(1000 + i))
+            try await store.addMessage(m); history.append(m)
+        }
+        let router = OpenRouter(baseURL: url)
+        // 1) kaputte Zusammenfassung (zu kurz) → Verlauf bleibt unverändert, nichts gespeichert
+        var r = await ChatCompaction.prepare(store: store, router: router, key: "k", chat: chat, history: history, model: "bad", userPseudonym: "p", emit: { _ in })
+        check(r.summary == nil && r.live.count == 60 && !r.created, "zu kurze Zusammenfassung wird verworfen")
+        check(try await store.chatSummary(chatId: chat.id) == nil, "verworfene Zusammenfassung nicht gespeichert")
+        // 2) Fehlversuch sperrt weitere Versuche für einige Nachrichten
+        r = await ChatCompaction.prepare(store: store, router: router, key: "k", chat: chat, history: history, model: "ok", userPseudonym: "p", emit: { _ in })
+        check(!r.created, "nach Fehlversuch kurz Pause")
+        // 3) nach genug neuen Nachrichten klappt es
+        let extra = (60..<68).map { Message(id: "msg\($0)", chatId: chat.id, role: $0 % 2 == 0 ? "user" : "assistant",
+                                           content: String(repeating: "y", count: 3000), attachments: [], meta: MessageMeta(), createdAt: Double(1000 + $0)) }
+        for m in extra { try await store.addMessage(m) }
+        history += extra
+        r = await ChatCompaction.prepare(store: store, router: router, key: "k", chat: chat, history: history, model: "ok", userPseudonym: "p", emit: { _ in })
+        check(r.created && r.summary != nil && r.live.count < history.count && r.live.first?.role == "user" && r.cost == 0.01, "Zusammenfassung erstellt")
+        check(r.live.last?.id == "msg67", "jüngste Nachricht bleibt wörtlich")
+        check(history.count - r.live.count > 0 && r.live.first.map { f in history.contains { $0.id == f.id } } == true, "wörtlicher Teil stammt aus dem Verlauf")
+        // 4) gespeicherte Zusammenfassung wird wiederverwendet, ohne neuen Aufruf
+        let r2 = await ChatCompaction.prepare(store: store, router: router, key: "k", chat: chat, history: history, model: "ok", userPseudonym: "p", emit: { _ in })
+        check(r2.summary == r.summary && !r2.created && r2.live.count == r.live.count, "vorhandene Zusammenfassung wiederverwendet")
+        // 5) Verlauf zurückgesetzt (Nachricht, bis zu der zusammengefasst wurde, ist weg) → Zusammenfassung verfällt
+        let shortened = Array(history.prefix(10))
+        let r3 = await ChatCompaction.prepare(store: store, router: router, key: "k", chat: chat, history: shortened, model: "ok", userPseudonym: "p", emit: { _ in })
+        check(r3.summary == nil && r3.live.count == 10, "Zusammenfassung verfällt bei geändertem Verlauf")
     }
 
     func testDataURL() {

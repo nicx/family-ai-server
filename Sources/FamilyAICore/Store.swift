@@ -104,6 +104,15 @@ public final class Store: Sendable {
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         try await db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', '1')")
+        try await db.execute("""
+        CREATE TABLE IF NOT EXISTS chat_summaries (
+            chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+            upto_message_id TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            model TEXT NOT NULL,
+            created_at REAL NOT NULL
+        )
+        """)
         // Spalte für das Embedding-Modell nachrüsten (Vektoren verschiedener Modelle sind nicht vergleichbar).
         if (try? await db.queryOne("SELECT model FROM chunks LIMIT 1")) == nil {
             _ = try? await db.execute("ALTER TABLE chunks ADD COLUMN model TEXT")
@@ -267,6 +276,25 @@ public final class Store: Sendable {
 
     public func messages(chatId: String) async throws -> [Message] {
         try await db.query("SELECT * FROM messages WHERE chat_id=? ORDER BY created_at", [.text(chatId)]).map(Store.message)
+    }
+
+    /// Zusammenfassung des älteren Verlaufs (die Nachrichten selbst bleiben unverändert gespeichert und im Chat sichtbar).
+    public func chatSummary(chatId: String) async throws -> (summary: String, uptoMessageId: String)? {
+        guard let r = try await db.queryOne("SELECT summary, upto_message_id FROM chat_summaries WHERE chat_id=?", [.text(chatId)]),
+              let s = r["summary"]?.string, let u = r["upto_message_id"]?.string else { return nil }
+        return (s, u)
+    }
+
+    public func saveChatSummary(chatId: String, uptoMessageId: String, summary: String, model: String) async throws {
+        try await db.execute("""
+            INSERT INTO chat_summaries(chat_id, upto_message_id, summary, model, created_at) VALUES(?,?,?,?,?)
+            ON CONFLICT(chat_id) DO UPDATE SET upto_message_id=excluded.upto_message_id, summary=excluded.summary,
+                                               model=excluded.model, created_at=excluded.created_at
+            """, [.text(chatId), .text(uptoMessageId), .text(summary), .text(model), .double(now())])
+    }
+
+    public func deleteChatSummary(chatId: String) async throws {
+        try await db.execute("DELETE FROM chat_summaries WHERE chat_id=?", [.text(chatId)])
     }
 
     public func addMessage(_ m: Message) async throws {

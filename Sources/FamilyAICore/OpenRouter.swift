@@ -222,6 +222,13 @@ public final class OpenRouter: Sendable {
     /// Wie `complete`, liefert zusätzlich den `finish_reason` ("stop", "length" = Token-Limit erreicht, Text bricht mitten ab).
     public func completeWithFinish(key: String, model: String, messages: [[String: Any]], maxTokens: Int = 60,
                                    user: String? = nil) async throws -> (text: String, finish: String?) {
+        let r = try await completeWithUsage(key: key, model: model, messages: messages, maxTokens: maxTokens, user: user)
+        return (r.text, r.finish)
+    }
+
+    /// Wie `completeWithFinish`, liefert zusätzlich die Kosten der Anfrage (falls OpenRouter sie nennt).
+    public func completeWithUsage(key: String, model: String, messages: [[String: Any]], maxTokens: Int = 60,
+                                  user: String? = nil) async throws -> (text: String, finish: String?, cost: Double?) {
         var body: [String: Any] = ["model": model, "messages": messages, "max_tokens": maxTokens]
         if let user { body["user"] = user }
         let req = try request("chat/completions", key: key, json: body)
@@ -229,7 +236,8 @@ public final class OpenRouter: Sendable {
         let obj = try JSONSerialization.jsonObject(with: checked(data, resp)) as? [String: Any]
         let choice = (obj?["choices"] as? [[String: Any]])?.first
         let msg = choice?["message"] as? [String: Any]
-        return ((msg?["content"] as? String) ?? "", choice?["finish_reason"] as? String)
+        let cost = ((obj?["usage"] as? [String: Any])?["cost"] as? NSNumber)?.doubleValue
+        return ((msg?["content"] as? String) ?? "", choice?["finish_reason"] as? String, cost)
     }
 
     // MARK: - Images
