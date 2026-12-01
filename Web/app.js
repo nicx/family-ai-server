@@ -80,15 +80,28 @@ async function showPendingApprovals() {
 // A second window (browser tab, installed app) learns about new messages by asking the server, because the answer
 // stream only reaches the window that started it. Skipped while this window streams or waits for an approval.
 // The answer keeps running on the server when the window leaves the chat; this shows it until it is done.
-function setRunningIndicator(on) {
+function elapsedText(since) {
+  const sec = Math.max(0, Math.round(Date.now() / 1000 - since));
+  return sec < 60 ? t("sinceSec", { n: sec }) : t("sinceMin", { n: Math.floor(sec / 60) });
+}
+function setRunningIndicator(on, info = {}) {
   const cur = els.inner.querySelector(".running-indicator");
   if (!on) { cur?.remove(); return; }
-  if (cur) return;
-  els.inner.append(h("div", { class: "msg assistant running-indicator" },
+  const text = info.status || t("stillWorking");
+  const since = info.since ? " · " + elapsedText(info.since) : "";
+  if (cur) {
+    cur.querySelector(".run-text").textContent = text + since;
+    cur.dataset.since = info.since || "";
+    return;
+  }
+  const el = h("div", { class: "msg assistant running-indicator", "data-since": info.since || "" },
     h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
-    h("div", { class: "bubble" }, h("div", { class: "typing" }, h("span"), h("span"), h("span")), h("div", { class: "status-line" }, t("stillWorking")))));
+    h("div", { class: "bubble" }, h("div", { class: "typing" }, h("span"), h("span"), h("span")),
+      h("div", { class: "status-line" }, h("span", { class: "run-text" }, text + since)), h("div", { class: "runbar" }, h("i"))));
+  els.inner.append(el);
   scrollDown(true);
 }
+function runInfo(data) { return { status: data.runningStatus, since: data.runningSince }; }
 async function syncChat() {
   if (document.hidden || !S.me || !S.chat || S.readOnly || S.streaming) return;
   if (els.inner.querySelector(".approval:not(.done)")) return;
@@ -102,7 +115,7 @@ async function syncChat() {
     renderMessages();
     loadChats();
   }
-  setRunningIndicator(!!data.running);
+  setRunningIndicator(!!data.running, runInfo(data));
 }
 // Runner asks for approval in the chat (instead of a popup on the computer).
 function approvalCard(ev) {
@@ -170,6 +183,10 @@ function resetText(b) {
   return days === 1 ? t("resetDay") : t("resetDays", { n: days });
 }
 // Verbrauchsanzeige: Ring in der Kopfzeile (Tippen = Popup), Leiste über dem Eingabefeld erst bei 100 % (Server cached ~60 s).
+function costsVisible() {
+  const u = S.me?.user;
+  return u?.profile?.showCosts ?? (u?.role !== "child");
+}
 async function refreshBudget() {
   const b = await api("GET", "me/budget").catch(() => null);
   S.budget = b?.available && b.hasLimit ? b : null;
@@ -187,7 +204,7 @@ function ringSvg(p) {
 function renderBudget() {
   if (!els.budgetRing) return;
   const b = S.budget;
-  const kid = S.me?.user?.role === "child";     // Kinder sehen keine Verbrauchsanzeige, nur die Sperre bei 100 %
+  const kid = !costsVisible();     // ohne Kostenanzeige (Standard bei Kindern): keine Verbrauchsanzeige, nur die Sperre bei 100 %
   els.budgetRing.classList.toggle("hidden", !b || kid);
   els.budgetPop.classList.add("hidden");
   els.menuBtn?.classList.toggle("budget-dot", !!b && !kid && b.percent >= 80);
@@ -371,6 +388,7 @@ async function startApp() {
     setInterval(refreshDevices, 5000);
     setInterval(showPendingApprovals, 3000);
     setInterval(syncChat, 4000);
+    setInterval(() => { if (!document.hidden && S.me && !els.search.value.trim()) loadChats(); }, 5000);   // laufende Antworten in der Seitenleiste
     document.addEventListener("visibilitychange", () => { refreshDevices(); showPendingApprovals(); syncChat(); });
   }
   window.addEventListener("hashchange", route);
@@ -413,8 +431,8 @@ async function loadChats() {
 function codeMark(c) {
   const dev = S.devices.find((d) => d.id === c.deviceId);
   const label = dev ? `${t("codeOn", { device: dev.name })} – ${dev.online ? t("online") : t("offline")}` : t("codeOn", { device: "" });
-  return h("span", { class: "code-mark", title: label },
-    h("span", { class: "code-ic", html: I.code }), h("span", { class: "dot" + (dev?.online ? " on" : "") }));
+  return h("span", { class: "code-mark", title: label }, h("span", { class: "code-ic", html: I.code }),
+    c.running ? h("span", { class: "run-dot badge", title: t("stillWorking") }) : null);
 }
 
 function renderChatList() {
@@ -429,7 +447,7 @@ function renderChatList() {
     h("div", { class: "group-title" }, title),
     list.map((c) => h("a", { class: "chat-item" + (S.chat && S.chat.id === c.id ? " active" : ""), href: `#/c/${c.id}`, onclick: closeDrawer, ...chatMenuEvents(c) },
       h("span", { class: "title" }, c.title),
-      c.mode === "code" ? codeMark(c) : null)),
+      c.mode === "code" ? codeMark(c) : (c.running ? h("span", { class: "run-dot", title: t("stillWorking") }) : null))),
   ].flat()));
 }
 
@@ -583,7 +601,7 @@ async function openChat(id) {
   els.modelSelect.disabled = S.readOnly;
   els.modelSelect.classList.toggle("hidden", S.models.length < 2 && !S.readOnly);
   renderMessages();
-  setRunningIndicator(!!data.running);
+  setRunningIndicator(!!data.running, runInfo(data));
   renderChatList();
   updateCodeBtn();
 }
@@ -742,7 +760,7 @@ function messageEl(m, isLast) {
     S.me.user.profile.voice ? h("button", { class: "icon-btn", title: t("readAloud"), html: I.speaker, onclick: (e) => speak(m.content, e.currentTarget) }) : null,
     isLast ? h("button", { class: "icon-btn", title: t("regenerate"), html: I.refresh, onclick: () => regenerate() }) : null,
     isLast && S.escalation ? h("button", { class: "icon-btn escalate", title: t("escalateHint"), onclick: () => regenerate(true) }, h("span", { html: I.spark }), t("escalate")) : null,
-    meta.cost && S.me.user.role !== "child" ? h("span", { class: "meta-line", style: "margin-left:6px;align-self:center" }, `${fmtMoney(meta.cost)} $`) : null);
+    meta.cost && costsVisible() ? h("span", { class: "meta-line", style: "margin-left:6px;align-self:center" }, `${fmtMoney(meta.cost)} $`) : null);
   return h("div", { class: "msg assistant" },
     h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
     h("div", { class: "bubble" }, body, attachmentsEl(m.attachments),
@@ -799,8 +817,9 @@ async function stream(path, body, { voice = false } = {}) {
   const statusEl = h("div");
   const attEl = h("div");
   const srcEl = h("div");
+  const runbar = h("div", { class: "runbar" }, h("i"));
   const bubble = h("div", { class: "msg assistant" }, h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
-    h("div", { class: "bubble" }, statusEl, bodyEl, attEl, srcEl));
+    h("div", { class: "bubble" }, statusEl, bodyEl, attEl, srcEl, runbar));
   let final = null;
   const streamChat = S.chat?.id;
   S.abort = new AbortController();
@@ -827,6 +846,7 @@ async function stream(path, body, { voice = false } = {}) {
         let ev; try { ev = JSON.parse(chunk.slice(5)); } catch { continue; }
         switch (ev.t) {
           case "user":
+            loadChats();
             if (S.chat?.id !== streamChat) break;
             S.messages.push(ev.message);
             els.inner.querySelector(".empty")?.remove();
@@ -853,7 +873,7 @@ async function stream(path, body, { voice = false } = {}) {
   } catch (x) {
     if (x.name !== "AbortError") statusEl.append(h("div", { class: "error-text" }, x.message));
   } finally {
-    S.streaming = false; S.abort = null;
+    S.streaming = false; S.abort = null; runbar.remove();
     els.send.innerHTML = I.send; els.send.title = t("send");
   }
   if (S.chat?.id !== streamChat) { loadChats(); return final; }
@@ -1113,7 +1133,7 @@ function openSettings() {
 async function accountTab() {
   const box = h("div");
   const b = await api("GET", "me/budget").catch(() => null);
-  if (b?.available && S.me.user.role !== "child") {
+  if (b?.available && costsVisible()) {
     box.append(h("div", { class: "section" }, h("h3", {}, t("budget")),
       b.hasLimit ? [h("div", {}, t("budgetPct", { p: b.percent }),
         h("span", { class: "hint" }, ` · ${resetText(b) || t("budgetNoReset")}`)),
@@ -1306,9 +1326,10 @@ async function editUser(u, listBox) {
   f.escalation.value = p.escalationModel || "";
   const picker = modelPicker(catalog, p.allowedModels);
   const feats = { images: p.images, voice: p.voice, webSearch: p.webSearch, memory: p.memory, documents: p.documents, code: p.code, parentalView: p.parentalView,
-    learningMode: p.learningMode ?? ((u?.role || "child") === "child") };
+    learningMode: p.learningMode ?? ((u?.role || "child") === "child"),
+    showCosts: p.showCosts ?? ((u?.role || "child") !== "child") };
   const featBox = h("div", { class: "card" },
-    [["images", "fImages"], ["voice", "fVoice"], ["webSearch", "fWeb"], ["memory", "fMemory"], ["documents", "fDocs"], ["code", "fCode"], ["learningMode", "fLearning"], ["parentalView", "parentalView"]]
+    [["images", "fImages"], ["voice", "fVoice"], ["webSearch", "fWeb"], ["memory", "fMemory"], ["documents", "fDocs"], ["code", "fCode"], ["learningMode", "fLearning"], ["showCosts", "fCosts"], ["parentalView", "parentalView"]]
       .map(([k, label]) => sw(t(label), feats[k], (e) => (feats[k] = e.target.checked))));
   const err = h("div", { class: "error-text" });
   const ov = overlay(isNew ? t("addPerson") : u.displayName, h("div", {},
@@ -1330,7 +1351,7 @@ async function editUser(u, listBox) {
       h("button", { class: "btn primary", onclick: async () => {
         err.textContent = "";
         const profile = { ...p, images: feats.images, voice: feats.voice, webSearch: feats.webSearch, memory: feats.memory, documents: feats.documents,
-          code: feats.code, parentalView: feats.parentalView, learningMode: feats.learningMode, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, systemPrompt: f.systemPrompt.value };
+          code: feats.code, parentalView: feats.parentalView, learningMode: feats.learningMode, showCosts: feats.showCosts, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, systemPrompt: f.systemPrompt.value };
         const body = { displayName: f.displayName.value, role: f.role.value, profile };
         if (f.password.value) body.password = f.password.value;
         if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();

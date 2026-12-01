@@ -25,6 +25,9 @@ public struct Profile: Codable, Sendable, Equatable {
     /// Lernmodus (Nachhilfe-Stil: Tipps statt Lösungen, Quiz, Karteikarten). nil = Standard der Rolle (Kinder an).
     public var learningMode: Bool?
     public func learning(role: Role) -> Bool { learningMode ?? (role == .child) }
+    /// Kosten und Verbrauchsanzeige in der Oberfläche zeigen. nil = Standard der Rolle (Kinder aus).
+    public var showCosts: Bool?
+    public func costsVisible(role: Role) -> Bool { showCosts ?? (role != .child) }
 
     public init() {}
 
@@ -52,6 +55,7 @@ public struct Profile: Codable, Sendable, Equatable {
         parentalView = try c.decodeIfPresent(Bool.self, forKey: .parentalView) ?? d.parentalView
         escalationModel = try c.decodeIfPresent(String.self, forKey: .escalationModel) ?? d.escalationModel
         learningMode = try c.decodeIfPresent(Bool.self, forKey: .learningMode)
+        showCosts = try c.decodeIfPresent(Bool.self, forKey: .showCosts)
     }
 }
 

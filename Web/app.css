@@ -120,8 +120,15 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .chat-item .code-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .chat-item .code-ic { display: inline-flex; width: 16px; height: 16px; color: var(--accent-2); }
 .chat-item .code-ic svg { width: 16px; height: 16px; }
-.chat-item .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .5; }
-.chat-item .dot.on { background: var(--ok); opacity: 1; }
+.chat-item .run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: run-pulse 1.2s ease-in-out infinite; }
+/* Programmier-Chats: Punkt als Abzeichen oben rechts am </>-Zeichen, damit nichts verrutscht */
+.chat-item .code-mark { position: relative; }
+.chat-item .run-dot.badge { position: absolute; top: -3px; right: -4px; box-shadow: 0 0 0 2px var(--bg); }
+@keyframes run-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+.runbar { height: 2px; background: var(--border); border-radius: 1px; overflow: hidden; margin-top: 8px; }
+.runbar i { display: block; height: 100%; width: 35%; background: var(--accent); animation: run-bar 1.4s ease-in-out infinite; }
+@keyframes run-bar { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .chat-item .run-dot, .runbar i { animation-duration: 3s; } }
 .sidebar-foot { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 2px; }
 .nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; cursor: pointer; font-size: 14px; border: none; background: none; text-align: left; width: 100%; }
 .nav-item:hover { background: var(--surface-2); }
