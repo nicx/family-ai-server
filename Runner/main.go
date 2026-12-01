@@ -351,6 +351,8 @@ func describe(job Job, ws *Workspace) (string, string) {
 		return "Hintergrundbefehl " + map[string]string{"command_output": "lesen", "stop_command": "beenden"}[job.Tool], head + "\nID: " + a["id"]
 	case "read_binary":
 		return "Datei an den Server senden", head + "\nDatei: " + a["path"]
+	case "screenshot_page":
+		return "Seite anschauen", head + "\nSeite: " + firstNonEmpty(a["url"], a["path"]) + "\n(wird unsichtbar im Browser dieses Computers geöffnet, dabei läuft der Code der Seite)"
 	case "save_file":
 		return "Datei speichern", head + "\nDatei: " + a["path"] + fmt.Sprintf("\nGröße: ca. %d KB", len(a["data"])*3/4/1024)
 	case "read_file":
@@ -384,7 +386,7 @@ func needsConfirmationFor(tool string, args map[string]string, c Config) bool {
 		return !(c.AutoMode && safeCommand(args["command"]))
 	case "delete_file":
 		return true // deleting is always asked, even with AllowWrites or auto mode
-	case "write_file", "save_image", "save_file", "edit_file", "copy_file", "make_dir", "move_file":
+	case "write_file", "save_image", "save_file", "edit_file", "copy_file", "make_dir", "move_file", "screenshot_page":
 		return !c.AllowWrites && !c.AutoMode
 	default:
 		return false
@@ -423,6 +425,15 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string
 			return false, err.Error(), ""
 		}
 		logf("→ %s (%d B) an den Server gesendet", name, len(data))
+		return true, name, base64.StdEncoding.EncodeToString(data)
+	}
+	if job.Tool == "screenshot_page" {
+		name, data, err := ws.ScreenshotPage(job.Args)
+		if err != nil {
+			logf("→ Fehler: %v", err)
+			return false, err.Error(), ""
+		}
+		logf("→ Bild der Seite (%d KB) an den Server gesendet", len(data)/1024)
 		return true, name, base64.StdEncoding.EncodeToString(data)
 	}
 	fn, ok := tools[job.Tool]

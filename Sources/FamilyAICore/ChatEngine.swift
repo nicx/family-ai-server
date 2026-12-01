@@ -143,7 +143,7 @@ public final class ChatEngine: Sendable {
         if let codeDevice {
             lines.append("""
             Du arbeitest als Programmier-Assistent auf dem Computer „\(codeDevice.name)“ der Person (Arbeitsordner: \(codeDevice.workspace ?? "unbekannt"), System: \(codeDevice.platform ?? "unbekannt")).
-            Werkzeuge: list_files, read_file (Text; PDF, Word, Excel, PowerPoint und Bilder werden automatisch gelesen), search_files (Dateinamen und Text in Dateien suchen), write_file (ganze Datei neu schreiben), edit_file (nur eine Stelle in einer bestehenden Datei ändern – bevorzuge es bei Änderungen), copy_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command (Standard 180 s, mit timeout_s bis 900), start_command/command_output/stop_command (lange Läufe, Server und Beobachter im Hintergrund; command_output mit wait_s wartet auf neue Ausgabe), send_file (schickt eine Datei vom Computer als Download in den Chat, z. B. die gebaute .jar), save_image (legt ein erzeugtes oder hochgeladenes Bild im Arbeitsordner ab). Dokumente (docx, xlsx, pptx, pdf, ics, svg, html …) erzeugst du mit `create_document`; sie landen automatisch im Arbeitsordner (optional mit `path`) – schreibe dafür keine Programme und nutze kein Python/Java. Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
+            Werkzeuge: list_files, read_file (Text; PDF, Word, Excel, PowerPoint und Bilder werden automatisch gelesen), search_files (Dateinamen und Text in Dateien suchen), write_file (ganze Datei neu schreiben), edit_file (nur eine Stelle in einer bestehenden Datei ändern – bevorzuge es bei Änderungen), copy_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command (Standard 180 s, mit timeout_s bis 900), start_command/command_output/stop_command (lange Läufe, Server und Beobachter im Hintergrund; command_output mit wait_s wartet auf neue Ausgabe), screenshot_page (zeigt dir eine HTML-Datei aus dem Arbeitsordner oder eine Seite auf localhost als Bild, so wie sie im Browser aussieht – nutze es, um Layout, Farben und Abstände einer Webseite selbst zu prüfen, statt zu raten; nur wenn das Modell Bilder sehen kann), send_file (schickt eine Datei vom Computer als Download in den Chat, z. B. die gebaute .jar), save_image (legt ein erzeugtes oder hochgeladenes Bild im Arbeitsordner ab). Dokumente (docx, xlsx, pptx, pdf, ics, svg, html …) erzeugst du mit `create_document`; sie landen automatisch im Arbeitsordner (optional mit `path`) – schreibe dafür keine Programme und nutze kein Python/Java. Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
             \((codeDevice.platform ?? "").lowercased().contains("windows") ? "run_command läuft unter Windows in cmd.exe, NICHT in PowerShell: Cmdlets wie Get-Command, $-Variablen und Pipelines mit Objekten funktionieren nicht. Nutze where, dir, type, cd /d, & und &&, oder rufe PowerShell ausdrücklich auf: powershell -NoProfile -Command \"…\"." : "run_command läuft in /bin/sh.")
             Arbeite in kleinen, nachvollziehbaren Schritten und erkläre kurz, was du tust.
             """)
@@ -203,6 +203,11 @@ public final class ChatEngine: Sendable {
                         ["path": ["type": "string", "description": "Relativer Pfad, leer für den Arbeitsordner"]], []))
             t.append(fn("read_file", "Liest eine Textdatei aus dem Arbeitsordner.",
                         ["path": ["type": "string"]], ["path"]))
+            t.append(fn("screenshot_page", "Rendert eine HTML-Datei aus dem Arbeitsordner (path) oder eine Seite auf diesem Computer (url, nur localhost) unsichtbar in einem Browser und zeigt dir das Ergebnis als Bild – so siehst du Layout, Farben, Abstände und Fehler wie die Person im Browser. Das JavaScript der Seite läuft. Fremde Webseiten im Internet sind nicht möglich (dafür fetch_url, das nur Text liefert).",
+                        ["path": ["type": "string", "description": "HTML-/SVG-Datei im Arbeitsordner, z. B. index.html"],
+                         "url": ["type": "string", "description": "Alternativ: http://localhost:PORT/… einer lokal laufenden Seite"],
+                         "width": ["type": "integer", "description": "Breite in Pixeln, 320–1920, Standard 1280 (schmal, z. B. 390, für die Handyansicht)"],
+                         "height": ["type": "integer", "description": "Höhe in Pixeln, 300–4000, Standard 800"]], []))
             t.append(fn("write_file", "Schreibt (erstellt oder überschreibt) eine Datei im Arbeitsordner.",
                         ["path": ["type": "string"], "content": ["type": "string"]], ["path", "content"]))
             t.append(fn("search_files", "Sucht im Arbeitsordner nach Dateinamen (name, z. B. *.swift) und/oder nach Text in Dateien (query, Groß-/Kleinschreibung egal). Liefert Datei:Zeile: Text.",
@@ -590,6 +595,28 @@ public final class ChatEngine: Sendable {
                     return "FEHLER: In \(fname) wurde kein lesbarer Text gefunden (vielleicht ein Scan ohne Textebene)."
                 }
                 return text.count > 40_000 ? String(text.prefix(40_000)) + "\n[… gekürzt, insgesamt \(text.count) Zeichen]" : text
+            case "screenshot_page":
+                guard let dev = codeDevice else { return "Kein Gerät verbunden." }
+                guard await catalog.info(chat.model)?.inputModalities.contains("image") ?? false else {
+                    return "FEHLER: Das aktuelle Modell kann keine Bilder ansehen. Wähle in der Modellauswahl ein Modell mit Bildunterstützung."
+                }
+                var sargs: [String: String] = [:]
+                for (k, v) in args { sargs[k] = (v as? String) ?? "\(v)" }
+                let what = sargs["url"] ?? sargs["path"] ?? ""
+                let label = "Schaue mir \(what) an"
+                await emit(.status("\(label) – wartet auf Freigabe an „\(dev.name)“ …"))
+                let r = await runner.execute(deviceId: dev.id, tool: "screenshot_page", args: sargs, chatTitle: chat.title, timeout: 300, onAsk: Self.askCard(emit))
+                guard r.ok else { await emit(.status("\(label) ✗")); return "FEHLER: " + r.output }
+                guard let b64 = r.data, let raw = Data(base64Encoded: b64), !raw.isEmpty else {
+                    await emit(.status("\(label) ✗"))
+                    return "FEHLER: Der Runner hat kein Bild geliefert (ein älterer Runner kennt dieses Werkzeug nicht und aktualisiert sich selbst; bitte später noch einmal versuchen)."
+                }
+                await emit(.status("\(label) ✓"))
+                guard raw.count <= 8_000_000 else { return "FEHLER: Das Bild ist zu groß." }
+                injected.append(["role": "user", "content": [
+                    ["type": "text", "text": "[Bild der Seite \(what) – Antwort auf deinen screenshot_page-Aufruf]"],
+                    ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(raw.base64EncodedString())"]]]])
+                return "Das Bild der Seite wurde aufgenommen und folgt als nächste Nachricht."
             case "send_file":
                 guard let dev = codeDevice else { return "Kein Gerät verbunden." }
                 let path = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespaces)

@@ -209,6 +209,7 @@ public actor RunnerHub {
         case "command_output": return ("Hintergrundbefehl lesen", a["id"] ?? "")
         case "stop_command": return ("Hintergrundbefehl beenden", a["id"] ?? "")
         case "read_binary": return ("Datei an den Server senden", a["path"] ?? "")
+        case "screenshot_page": return ("Seite anschauen", a["url"] ?? a["path"] ?? "")
         case "read_file": return ("Datei lesen", a["path"] ?? "")
         case "search_files": return ("Dateien durchsuchen", a["query"] ?? a["name"] ?? "")
         case "make_dir": return ("Ordner anlegen", a["path"] ?? "")
