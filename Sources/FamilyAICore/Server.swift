@@ -461,7 +461,7 @@ public final class FamilyServer: Sendable {
             let owner = chat.userId == s.user.id ? s.user.displayName : (try await store.user(id: chat.userId))?.displayName ?? ""
             return HTTP.json(["chat": HTTP.toJSON(chat), "messages": HTTP.toJSON(msgs), "readOnly": chat.userId != s.user.id,
                               "ownerName": owner, "running": await runningChats.contains(chat.id),
-                              "runningSince": await runningChats.info(chat.id)?.since ?? 0, "runningStatus": await runningChats.info(chat.id)?.status ?? ""])
+                              "runningSince": await runningChats.since(chat.id) ?? 0])
         }
 
         api.patch("chats/:id") { [self] request, context in
@@ -547,11 +547,6 @@ public final class FamilyServer: Sendable {
                 cont.yield(Self.sse(["t": "user", "message": HTTP.toJSON(userMessage)]))
             }
             let final = await engine.respond(user: user, chat: chat) { ev in
-                switch ev {
-                case .status(let t): await running.setStatus(chat.id, t)
-                case .text: await running.setStatus(chat.id, nil)
-                default: break
-                }
                 cont.yield(Self.sse(ev.json))
             }
             await running.end(chat.id)
@@ -1087,7 +1082,7 @@ struct ErrorMiddleware: RouterMiddleware {
 /// Chats whose answer is being generated right now. The answer runs detached on the server, so a window that left the
 /// chat (or a second window) asks this to show "still working" instead of an apparently idle chat.
 actor RunningChats {
-    private struct Run { var count = 0; var since = Date().timeIntervalSince1970; var status: String? }
+    private struct Run { var count = 0; var since = Date().timeIntervalSince1970 }
     private var runs: [String: Run] = [:]
     func begin(_ id: String) {
         if runs[id] == nil { runs[id] = Run() }
@@ -1098,8 +1093,6 @@ actor RunningChats {
         r.count -= 1
         if r.count <= 0 { runs.removeValue(forKey: id) } else { runs[id] = r }
     }
-    /// Letzter Statustext (z. B. „Lese Seite …“), nil = die KI schreibt gerade Text.
-    func setStatus(_ id: String, _ text: String?) { runs[id]?.status = text }
     func contains(_ id: String) -> Bool { runs[id] != nil }
-    func info(_ id: String) -> (since: Double, status: String?)? { runs[id].map { ($0.since, $0.status) } }
+    func since(_ id: String) -> Double? { runs[id]?.since }
 }

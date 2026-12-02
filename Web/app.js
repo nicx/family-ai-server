@@ -80,28 +80,26 @@ async function showPendingApprovals() {
 // A second window (browser tab, installed app) learns about new messages by asking the server, because the answer
 // stream only reaches the window that started it. Skipped while this window streams or waits for an approval.
 // The answer keeps running on the server when the window leaves the chat; this shows it until it is done.
-function elapsedText(since) {
-  const sec = Math.max(0, Math.round(Date.now() / 1000 - since));
-  return sec < 60 ? t("sinceSec", { n: sec }) : t("sinceMin", { n: Math.floor(sec / 60) });
+// Ruhige Laufanzeige: Punkte immer; ein Hinweis erst, wenn es dauert (ab 20 s), Laufzeit ab 1 Min. Für alle gleich, nicht einstellbar.
+function activityHint(idleSince, startedAt = idleSince) {
+  if (!idleSince) return "";
+  const now = Date.now() / 1000, idle = now - idleSince;
+  if (idle < 20) return "";
+  if (idle < 60) return t("hintLonger");
+  return t("hintWorking", { ai: S.me?.aiName || "KI", n: Math.max(1, Math.floor((now - startedAt) / 60)) });
 }
 function setRunningIndicator(on, info = {}) {
   const cur = els.inner.querySelector(".running-indicator");
   if (!on) { cur?.remove(); return; }
-  const text = info.status || t("stillWorking");
-  const since = info.since ? " · " + elapsedText(info.since) : "";
-  if (cur) {
-    cur.querySelector(".run-text").textContent = text + since;
-    cur.dataset.since = info.since || "";
-    return;
-  }
-  const el = h("div", { class: "msg assistant running-indicator", "data-since": info.since || "" },
+  if (cur) { cur.querySelector(".run-hint").textContent = activityHint(info.since); return; }
+  const el = h("div", { class: "msg assistant running-indicator" },
     h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
     h("div", { class: "bubble" }, h("div", { class: "typing" }, h("span"), h("span"), h("span")),
-      h("div", { class: "status-line" }, h("span", { class: "run-text" }, text + since)), h("div", { class: "runbar" }, h("i"))));
+      h("div", { class: "run-hint" }, activityHint(info.since))));
   els.inner.append(el);
   scrollDown(true);
 }
-function runInfo(data) { return { status: data.runningStatus, since: data.runningSince }; }
+function runInfo(data) { return { since: data.runningSince }; }
 async function syncChat() {
   if (document.hidden || !S.me || !S.chat || S.readOnly || S.streaming) return;
   if (els.inner.querySelector(".approval:not(.done)")) return;
@@ -432,7 +430,7 @@ function codeMark(c) {
   const dev = S.devices.find((d) => d.id === c.deviceId);
   const label = dev ? `${t("codeOn", { device: dev.name })} – ${dev.online ? t("online") : t("offline")}` : t("codeOn", { device: "" });
   return h("span", { class: "code-mark", title: label }, h("span", { class: "code-ic", html: I.code }),
-    c.running ? h("span", { class: "run-dot badge", title: t("stillWorking") }) : null);
+    c.running ? h("span", { class: "run-dot badge" }) : null);
 }
 
 function renderChatList() {
@@ -447,7 +445,7 @@ function renderChatList() {
     h("div", { class: "group-title" }, title),
     list.map((c) => h("a", { class: "chat-item" + (S.chat && S.chat.id === c.id ? " active" : ""), href: `#/c/${c.id}`, onclick: closeDrawer, ...chatMenuEvents(c) },
       h("span", { class: "title" }, c.title),
-      c.mode === "code" ? codeMark(c) : (c.running ? h("span", { class: "run-dot", title: t("stillWorking") }) : null))),
+      c.mode === "code" ? codeMark(c) : (c.running ? h("span", { class: "run-dot" }) : null))),
   ].flat()));
 }
 
@@ -747,6 +745,30 @@ function lightbox(src) {
   document.body.append(lb);
 }
 
+// Quellen: eine ruhige Zeile mit den ersten Namen; „+ N weitere“ klappt die ganze Liste auf.
+function sourceHost(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } }
+function sourcesEl(list) {
+  const seen = new Set(), src = [];
+  for (const x of list || []) if (x?.url && !seen.has(x.url)) { seen.add(x.url); src.push(x); }
+  if (!src.length) return null;
+  const link = (x, label) => h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", title: x.title || x.url }, label);
+  const hosts = [], first = [];
+  for (const x of src) { const hn = sourceHost(x.url); if (!hosts.includes(hn)) { hosts.push(hn); first.push(x); } if (first.length === 2) break; }
+  const rest = src.length - first.length;
+  const box = h("div", { class: "sources" });
+  const line = h("div", { class: "sources-line" }, h("span", {}, t("sourcesLabel")),
+    first.map((x, i) => [i ? ", " : " ", link(x, sourceHost(x.url))]).flat());
+  if (rest > 0) {
+    const list = h("div", { class: "sources-list hidden" }, src.map((x) => link(x, x.title ? `${x.title} (${sourceHost(x.url)})` : sourceHost(x.url))));
+    const more = h("button", { class: "sources-more", type: "button", onclick: () => {
+      const open = list.classList.toggle("hidden") === false;
+      more.textContent = open ? t("sourcesLess") : t("sourcesMore", { n: rest });
+    } }, t("sourcesMore", { n: rest }));
+    line.append(" ", more);
+    box.append(line, list);
+  } else box.append(line);
+  return box;
+}
 function messageEl(m, isLast) {
   if (m.role === "user") {
     return h("div", { class: "msg user" }, h("div", { class: "bubble" }, m.content, attachmentsEl(m.attachments)));
@@ -764,7 +786,7 @@ function messageEl(m, isLast) {
   return h("div", { class: "msg assistant" },
     h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
     h("div", { class: "bubble" }, body, attachmentsEl(m.attachments),
-      meta.sources?.length ? h("div", { class: "sources" }, meta.sources.map((s) => h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, s.title || new URL(s.url).hostname))) : null,
+      sourcesEl(meta.sources),
       meta.error ? h("div", { class: "error-text" }, meta.error) : null,
       actions));
 }
@@ -813,13 +835,17 @@ async function stream(path, body, { voice = false } = {}) {
   S.streaming = true;
   els.send.innerHTML = I.stop; els.send.title = t("stop");
   const live = { content: "", attachments: [], sources: [], status: [] };
-  const bodyEl = h("div", { class: "md" }, h("div", { class: "typing" }, h("span"), h("span"), h("span")));
+  const bodyEl = h("div", { class: "md" });
+  const dotsEl = h("div", { class: "typing" }, h("span"), h("span"), h("span"));   // bleibt bis zum Ende der Antwort, auch wenn schon Text kommt
   const statusEl = h("div");
   const attEl = h("div");
   const srcEl = h("div");
-  const runbar = h("div", { class: "runbar" }, h("i"));
+  const hintEl = h("div", { class: "run-hint" });
+  const startedAt = Date.now() / 1000;
+  let lastEvent = startedAt;      // Hinweis nur, wenn eine Weile nichts Neues kommt (fließender Text braucht keinen)
+  const hintTimer = setInterval(() => { hintEl.textContent = activityHint(lastEvent, startedAt); }, 4000);
   const bubble = h("div", { class: "msg assistant" }, h("img", { class: "ai-avatar", src: "/icon-192.png", alt: "" }),
-    h("div", { class: "bubble" }, statusEl, bodyEl, attEl, srcEl, runbar));
+    h("div", { class: "bubble" }, statusEl, bodyEl, dotsEl, hintEl, attEl, srcEl));
   let final = null;
   const streamChat = S.chat?.id;
   S.abort = new AbortController();
@@ -844,6 +870,7 @@ async function stream(path, body, { voice = false } = {}) {
         const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
         if (!chunk.startsWith("data:")) continue;
         let ev; try { ev = JSON.parse(chunk.slice(5)); } catch { continue; }
+        lastEvent = Date.now() / 1000; hintEl.textContent = "";
         switch (ev.t) {
           case "user":
             loadChats();
@@ -854,7 +881,9 @@ async function stream(path, body, { voice = false } = {}) {
             els.inner.append(bubble); appended = true; scrollDown(true);
             break;
           case "text": live.content += ev.v; renderLive(); break;
-          case "status": statusEl.append(h("div", { class: "status-line" }, ev.v)); scrollDown(); break;
+          case "status":   // technische Statuszeilen (Datei/Befehl) nur im Programmier-Modus; sonst Protokoll meta.toolLog
+            if (S.chat?.mode === "code") { statusEl.append(h("div", { class: "status-line" }, ev.v)); scrollDown(); }
+            break;
           case "image": attEl.append(attachmentsEl([{ fileId: ev.fileId, kind: "generated", name: "" }])); scrollDown(); break;
           case "file": attEl.append(attachmentsEl([{ fileId: ev.fileId, kind: "document-out", name: ev.name }])); scrollDown(); break;
           case "approval": statusEl.append(approvalCard(ev)); scrollDown(true); break;
@@ -873,7 +902,7 @@ async function stream(path, body, { voice = false } = {}) {
   } catch (x) {
     if (x.name !== "AbortError") statusEl.append(h("div", { class: "error-text" }, x.message));
   } finally {
-    S.streaming = false; S.abort = null; runbar.remove();
+    S.streaming = false; S.abort = null; clearInterval(hintTimer); hintEl.remove(); dotsEl.remove();
     els.send.innerHTML = I.send; els.send.title = t("send");
   }
   if (S.chat?.id !== streamChat) { loadChats(); return final; }
