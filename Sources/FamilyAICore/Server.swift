@@ -914,7 +914,7 @@ public final class FamilyServer: Sendable {
 
         api.get("admin/catalog") { [self] request, context in
             _ = try await admin(request, context)
-            let models = await catalog.all()
+            let models = await catalog.selectable()
             return HTTP.json(models.map { m -> [String: Any] in
                 ["id": m.id, "name": m.name, "in": m.inputModalities, "out": m.outputModalities, "tools": m.supportsTools,
                  "prompt": m.promptPrice as Any, "completion": m.completionPrice as Any, "context": m.contextLength as Any,

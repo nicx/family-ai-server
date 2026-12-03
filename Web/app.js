@@ -1318,6 +1318,8 @@ async function peopleTab() {
 
 function modelPicker(catalog, selected, { single = false, name = "mp" + Math.random() } = {}) {
   const sel = new Set(selected || []);
+  // Freigegebene Modelle, die nicht (mehr) angeboten werden, bleiben sichtbar, damit man sie abwählen kann.
+  catalog = [...catalog, ...[...sel].filter((id) => !catalog.some((m) => m.id === id)).map((id) => ({ id, name: `${id} (${t("modelUnavailable")})` }))];
   const filter = h("input", { type: "text", placeholder: t("filterModels"), style: "margin-bottom:6px" });
   const list = h("div", { class: "model-picker" });
   const render = () => {
@@ -1350,8 +1352,9 @@ async function editUser(u, listBox) {
       catalog.map((m) => h("option", { value: m.id }, m.name))),
   };
   f.role.value = u?.role || "child";
+  if (p.defaultModel && !catalog.some((m) => m.id === p.defaultModel)) f.defaultModel.append(h("option", { value: p.defaultModel }, `${p.defaultModel} (${t("modelUnavailable")})`));
   f.defaultModel.value = p.defaultModel || "";
-  if (p.escalationModel && p.escalationModel !== "off" && !catalog.some((m) => m.id === p.escalationModel)) f.escalation.append(h("option", { value: p.escalationModel }, p.escalationModel));
+  if (p.escalationModel && p.escalationModel !== "off" && !catalog.some((m) => m.id === p.escalationModel)) f.escalation.append(h("option", { value: p.escalationModel }, `${p.escalationModel} (${t("modelUnavailable")})`));
   f.escalation.value = p.escalationModel || "";
   const picker = modelPicker(catalog, p.allowedModels);
   const feats = { images: p.images, voice: p.voice, webSearch: p.webSearch, memory: p.memory, documents: p.documents, code: p.code, parentalView: p.parentalView,
@@ -1400,7 +1403,7 @@ async function familyTab() {
   const lang = h("select", { onchange: (e) => (s.language = e.target.value) }, h("option", { value: "de" }, "Deutsch"), h("option", { value: "en" }, "English"));
   lang.value = s.language;
   const opts = (filter) => catalog.filter(filter).map((m) => h("option", { value: m.id }, m.id));
-  const sel = (k, filter) => { const e = h("select", { onchange: (ev) => (s[k] = ev.target.value) }, h("option", { value: "" }, "–"), opts(filter)); e.value = s[k]; if (s[k] && e.value !== s[k]) { e.append(h("option", { value: s[k] }, s[k])); e.value = s[k]; } return e; };
+  const sel = (k, filter) => { const e = h("select", { onchange: (ev) => (s[k] = ev.target.value) }, h("option", { value: "" }, "–"), opts(filter)); e.value = s[k]; if (s[k] && e.value !== s[k]) { e.append(h("option", { value: s[k] }, `${s[k]} (${t("modelUnavailable")})`)); e.value = s[k]; } return e; };
   // Stimme: Auswahl aus den Stimmen des gewählten Sprachmodells; ohne Liste (manche Modelle) bleibt es ein Textfeld.
   const voiceBox = h("div");
   const fillVoice = () => {

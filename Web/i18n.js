@@ -26,7 +26,7 @@ const de = {
   allowedModels: "Zusätzliche Modelle", allowedModelsHint: "Zusätzlich zum Standardmodell. Ohne Auswahl gibt es keine Modellauswahl. Admins sehen immer alle Modelle.", defaultModel: "Standardmodell", systemPrompt: "Zusätzliche Anweisungen (Systemprompt)",
   features: "Funktionen", fImages: "Bilder erzeugen", fVoice: "Sprache (Diktieren, Vorlesen, Sprachchat)", fWeb: "Websuche (inkl. Links lesen)", fLearning: "Lernmodus (Nachhilfe: Tipps statt Lösungen, Quiz)", fCosts: "Kosten und Verbrauch anzeigen", fMemory: "Gedächtnis", fDocs: "Dokumente", fCode: "Programmieren auf eigenem Computer",
   parentalView: "Eltern dürfen Chats lesen", keepKey: "leer lassen = unverändert", newPasswordOpt: "Neues Passwort (optional)",
-  filterModels: "Modelle filtern …", language: "Sprache", imageModel: "Bildmodell", ttsModel: "Vorlese-Modell", ttsVoice: "Stimme", sttModel: "Diktier-Modell",
+  filterModels: "Modelle filtern …", modelUnavailable: "nicht verfügbar", language: "Sprache", imageModel: "Bildmodell", ttsModel: "Vorlese-Modell", ttsVoice: "Stimme", sttModel: "Diktier-Modell",
   embedModel: "Embedding-Modell (Dokumente)", titleModel: "Modell für Chat-Titel (leer = Chatmodell)", retention: "Chats automatisch löschen nach (Tagen, 0 = nie)",
   kidNotice: "Kinder sehen einen Hinweis, wenn Eltern mitlesen", adminLocal: "Verwaltung nur aus Heimnetz/VPN", publicURL: "Öffentliche Adresse (für Passkeys)",
  
@@ -66,7 +66,7 @@ const en = {
   allowedModels: "Additional models", allowedModelsHint: "On top of the default model. Without any, there is no model picker. Admins always see all models.", defaultModel: "Default model", systemPrompt: "Extra instructions (system prompt)",
   features: "Features", fImages: "Generate images", fVoice: "Voice (dictation, read aloud, voice chat)", fWeb: "Web search (incl. reading links)", fLearning: "Learning mode (tutoring: hints instead of answers, quizzes)", fCosts: "Show costs and usage", fMemory: "Memory", fDocs: "Documents", fCode: "Coding on own computer",
   parentalView: "Parents may read chats", keepKey: "leave empty = unchanged", newPasswordOpt: "New password (optional)",
-  filterModels: "Filter models …", language: "Language", imageModel: "Image model", ttsModel: "Read-aloud model", ttsVoice: "Voice", sttModel: "Dictation model",
+  filterModels: "Filter models …", modelUnavailable: "not available", language: "Language", imageModel: "Image model", ttsModel: "Read-aloud model", ttsVoice: "Voice", sttModel: "Dictation model",
   embedModel: "Embedding model (documents)", titleModel: "Model for chat titles (empty = chat model)", retention: "Delete chats after (days, 0 = never)",
   kidNotice: "Children see a notice when parents can read along", adminLocal: "Admin only from home network/VPN", publicURL: "Public address (for passkeys)",
  

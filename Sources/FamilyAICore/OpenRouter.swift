@@ -371,6 +371,17 @@ public final class OpenRouter: Sendable {
         return main + embeddings.filter { !known.contains($0.id) }
     }
 
+    /// Modell-IDs mit mindestens einem Zero-Data-Retention-Anbieter (öffentliche Liste, ohne Schlüssel). Weil jede Anfrage ZDR
+    /// verlangt, scheitern alle anderen Modelle – sie gehören nicht in die Auswahllisten.
+    public func zdrModelIds() async throws -> Set<String> {
+        var r = URLRequest(url: baseURL.appendingPathComponent("endpoints/zdr"))
+        r.setValue(appTitle, forHTTPHeaderField: "X-Title")
+        let (data, resp) = try await session.data(for: r)
+        let obj = try JSONSerialization.jsonObject(with: checked(data, resp)) as? [String: Any]
+        let list = (obj?["data"] as? [[String: Any]]) ?? []
+        return Set(list.compactMap { $0["model_id"] as? String })
+    }
+
     private func fetchModels(path: String, query: [URLQueryItem]) async throws -> [ModelInfo] {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }

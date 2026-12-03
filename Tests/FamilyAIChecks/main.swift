@@ -34,7 +34,7 @@ struct FamilyAICoreTests {
     static func runAll() async {
         let t = FamilyAICoreTests()
         t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL(); t.testDownscaledJPEG(); t.testCompactionSplit(); t.testAffordable()
-        t.testMailCurlConfig(); t.testSettingsDefaults(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
+        t.testMailCurlConfig(); t.testSettingsDefaults(); t.testZdrFilter(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         do { try await t.testCompactionFlow() } catch { check(false, "Komprimierung: \(error)") }
         await t.testRunnerHubRoundtrip()
@@ -363,6 +363,16 @@ struct FamilyAICoreTests {
         check(c.count == 9 && c.dropFirst(4).first == "-" && c != Auth.newSetupCode(), "format and randomness: \(c)")
         check(Auth.setupCodeMatches(c, c) && Auth.setupCodeMatches(c.lowercased().replacingOccurrences(of: "-", with: " "), c), "case and separator insensitive")
         check(!Auth.setupCodeMatches("AAAA-AAAA", "AAAA-AAAB") && !Auth.setupCodeMatches("", c) && !Auth.setupCodeMatches(c + "X", c), "mismatches")
+    }
+
+    func testZdrFilter() {
+        func m(_ id: String) -> ModelInfo {
+            ModelInfo(id: id, name: id, contextLength: nil, inputModalities: ["text"], outputModalities: ["text"],
+                      supportsTools: false, promptPrice: nil, completionPrice: nil, voices: [])
+        }
+        let all = [m("a/with-zdr"), m("b/without")]
+        check(ModelCatalog.zdrOnly(all, zdr: ["a/with-zdr"]).map(\.id) == ["a/with-zdr"], "models without ZDR provider are hidden")
+        check(ModelCatalog.zdrOnly(all, zdr: []).count == 2, "unknown ZDR list hides nothing")
     }
 
     func testSettingsDefaults() {

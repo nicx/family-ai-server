@@ -9,6 +9,7 @@ import Crypto
 public actor ModelCatalog {
     private var cache: [ModelInfo] = []
     private var fetched: Double = 0
+    private var zdr: Set<String> = []
     let router: OpenRouter
 
     public init(router: OpenRouter) { self.router = router }
@@ -18,6 +19,8 @@ public actor ModelCatalog {
             if let fresh = try? await router.models(), !fresh.isEmpty {
                 // Sorted by name ("Anthropic: Claude …"), so models group by provider; numbers compare naturally (5.5 before 10).
                 cache = fresh.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                // Ist die ZDR-Liste nicht abrufbar, bleibt die letzte bekannte (anfangs leer = nichts ausblenden).
+                if let ids = try? await router.zdrModelIds(), !ids.isEmpty { zdr = ids }
                 fetched = now()
             }
         }
@@ -26,9 +29,19 @@ public actor ModelCatalog {
 
     public func info(_ id: String) async -> ModelInfo? { await all().first { $0.id == id } }
 
-    /// Chat-capable models (text output).
+    /// Models offered for selection: only those with a zero-data-retention provider. `info` still knows every model.
+    public func selectable() async -> [ModelInfo] {
+        let models = await all()
+        return Self.zdrOnly(models, zdr: zdr)
+    }
+
+    public static func zdrOnly(_ models: [ModelInfo], zdr: Set<String>) -> [ModelInfo] {
+        zdr.isEmpty ? models : models.filter { zdr.contains($0.id) }
+    }
+
+    /// Selectable chat-capable models (text output).
     public func chatModels() async -> [ModelInfo] {
-        await all().filter { $0.outputModalities.contains("text") }
+        await selectable().filter { $0.outputModalities.contains("text") }
     }
 }
 
