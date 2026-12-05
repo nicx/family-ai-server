@@ -338,6 +338,7 @@ async function startApp() {
   els.pending = h("div", { class: "pending-files" });
   els.fileInput = h("input", { type: "file", multiple: true, class: "hidden", accept: "image/*,.pdf,.txt,.md,.docx,.doc,.rtf,.xlsx,.pptx,.csv,.json,.html,.py,.js,.swift,.java,.c,.cpp,.cs,.ts", onchange: onFiles });
   els.send = h("button", { class: "send-btn", title: t("send"), html: I.send, onclick: onSendClick });
+  keepTapWithKeyboard(els.send);
   els.mic = p.voice ? h("button", { class: "icon-btn", title: t("dictate"), html: I.mic, onclick: toggleDictation }) : null;
   els.voice = p.voice ? h("button", { class: "icon-btn", title: t("voiceChat"), html: I.wave, onclick: startVoiceMode }) : null;
   els.notice = h("div", { class: "notice hidden" });
@@ -802,6 +803,20 @@ function wireCodeCopy(root) {
 function onSendClick() {
   if (S.streaming) { S.abort?.abort(); return; }
   send(els.input.value);
+}
+
+// iPhone: Solange die Tastatur offen ist, kann beim Antippen der Fokus aus dem Textfeld wandern, die Ansicht verschiebt sich
+// und der Klick geht verloren. Darum schon beim Loslassen des Fingers auslösen (preventDefault unterdrückt den Folge-Klick,
+// sonst würde das Senden sofort wieder als „Stopp“ zählen). Maus und Tastatur laufen weiter über onclick.
+function keepTapWithKeyboard(btn) {
+  btn.addEventListener("mousedown", (e) => e.preventDefault());
+  btn.addEventListener("touchend", (e) => {
+    const p = e.changedTouches[0], r = btn.getBoundingClientRect();
+    if (document.activeElement !== els.input || p.clientX < r.left || p.clientX > r.right || p.clientY < r.top || p.clientY > r.bottom) return;
+    e.preventDefault();
+    onSendClick();
+    els.input.blur();   // wie bisher: nach dem Antippen schließt sich die Tastatur
+  });
 }
 
 async function ensureChat() {
