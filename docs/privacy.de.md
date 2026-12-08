@@ -14,7 +14,7 @@ Alles andere bleibt lokal auf dem Server: Konten und Passwörter, Passkeys, alle
 |---|---|
 | Chat | die Nachrichten des Chats, Anhänge und Bilder, Systemprompt (Name der KI, nur der **Vorname** der Person, Datum, eure persönlichen Anweisungen, Gedächtnis-Einträge falls Gedächtnis an ist) |
 | Dokumentensuche | Textabschnitte der Dokumente und die Suchfrage (für die Embeddings), bei Treffern die passenden Abschnitte im Chat |
-| Websuche | die vom Modell formulierte Suchanfrage |
+| Websuche | die vom Modell formulierte Suchanfrage – an den Modellanbieter oder, wenn dieser keine eigene Suche hat (z. B. Claude), an den Suchdienst **Exa** |
 | Bilder, Vorlesen, Diktieren | Bild-Prompt, vorzulesender Text bzw. die Sprachaufnahme |
 | Chat-Titel | die erste Nachricht des Chats |
 | Links lesen (`fetch_url`) | der **Server** lädt die öffentliche Seite selbst (interne Adressen sind gesperrt); der Seitentext geht dann als Teil des Chats an das Modell |
@@ -28,10 +28,10 @@ Alles andere bleibt lokal auf dem Server: Konten und Passwörter, Passkeys, alle
 
 Das ist immer aktiv und braucht keine Einstellung:
 
-- **Keine Speicherung angefordert:** Jede Anfrage an OpenRouter verlangt Zero Data Retention (`provider.zdr`) und keine Datensammlung beim Anbieter (`data_collection: deny`). Das gilt für Chat, Websuche, Embeddings, Bilder, Vorlesen und Diktieren und ist zentral im Code gesetzt, damit kein Aufruf fehlt. Es wirkt nur verschärfend und ergänzt die Guardrail in OpenRouter (siehe unten).
+- **Keine Speicherung angefordert:** Jede Anfrage an OpenRouter verlangt Zero Data Retention (`provider.zdr`) und keine Datensammlung beim Anbieter (`data_collection: deny`). Das gilt für Chat (auch mit Websuche), Embeddings, Bilder, Vorlesen und Diktieren und ist zentral im Code gesetzt, damit kein Aufruf fehlt. Es wirkt nur verschärfend und ergänzt die Guardrail in OpenRouter (siehe unten).
 - **Nur der Vorname:** Im Systemprompt steht „Du sprichst mit <Vorname>“. Nach- und Familienname gehen nie an das Modell.
 - **Pseudonyme Kennung:** Chat-Anfragen tragen im `user`-Feld einen Hash der Nutzer-ID statt eines Namens.
-- **Websuche über den Modellanbieter:** Die Engine steht fest auf `native`. Die Suche läuft beim selben Anbieter wie die Antwort, ohne zusätzliche Drittanbieter wie Exa oder Firecrawl.
+- **Websuche möglichst beim Modellanbieter:** Die Engine steht auf `native`. Hat der Anbieter der Antwort eine eigene Suche (Stand Dezember 2026 z. B. bei den Modellen von OpenAI, Google und xAI), läuft sie dort. **Claude-Modelle haben bei den Anbietern ohne Datenspeicherung (Amazon Bedrock, Google Vertex) keine eigene Suche:** OpenRouter weicht dann auf den Suchdienst [Exa](https://exa.ai) aus, ein zusätzlicher Drittanbieter.
 - **Ein Schlüssel pro Person:** Kosten und Limits sind getrennt, ein Schlüssel kann einzeln gesperrt werden. Die Schlüssel liegen im macOS-Schlüsselbund (Docker: verschlüsselte Datei, der Master-Schlüssel außerhalb des Datenvolumes).
 - **Kinderschutz:** Für Kinder gilt ein fester Hinweis im Systemprompt; Bildmodelle mit Inhaltsprüfung lehnen ungeeignete Wünsche ab (z. B. getestet mit `microsoft/mai-image-2.7-flash`).
 
@@ -83,7 +83,7 @@ Nach jeder Änderung an Guardrail oder Modellen einmal testen: ein Chat mit Webs
 
 - **Die Verarbeitung findet bei US-Firmen statt.** OpenRouter sitzt in den USA, und die Modelle von Anthropic, OpenAI oder Microsoft laufen bei den Anbietern. ZDR bedeutet „wird nicht gespeichert“, nicht „bleibt in der EU“. Dass ein Endpunkt wirklich nichts speichert, beruht auf der Zusage des Anbieters und der Einstufung durch OpenRouter, nicht auf einer eigenen Prüfung.
 - **EU-Region:** `eu.openrouter.ai` und die Region „Europa“ in der Guardrail gibt es nur im Business- oder Enterprise-Tarif. Dort sind Websuche und Server-Tools nicht verfügbar. Für eine Familie ist das meist nicht praktikabel. Wer „nur EU“ braucht, nutzt einen EU-gehosteten Anbieter oder lokale Modelle (derzeit nicht Teil der App).
-- **Websuche:** ZDR gilt für die Modell-Anfrage. Wie lange der Suchanbieter die Anfrage aufbewahrt, entscheidet dessen eigene Richtlinie. Wer es ganz strikt will, schaltet den Schalter „Websuche“ bei den Kindern aus (*Verwaltung → Personen*).
+- **Websuche:** ZDR gilt für die Modell-Anfrage, nicht für die Suche selbst. Wie lange der Suchanbieter (Modellanbieter oder Exa) die Anfrage aufbewahrt, entscheidet dessen eigene Richtlinie. Wer es ganz strikt will, schaltet den Schalter „Websuche“ bei den Kindern aus (*Verwaltung → Personen*).
 - **Gedächtnis:** Gedächtnis-Einträge gehen als Teil des Systemprompts an das Modell. Für Kinder kann der Schalter „Gedächtnis“ in *Verwaltung → Personen* pro Person ausgeschaltet werden.
 - **Lokal ist nicht automatisch sicher:** Der Schutz hängt an eurem Netzwerk, dem Mac-Login und den Passwörtern der Familie. Nutzt HTTPS und möglichst ein VPN, aktiviert „Verwaltung nur aus Heimnetz/VPN“ (*Verwaltung → Familie & KI*) und prüft die Zugriffsrechte der Sicherungen.
 

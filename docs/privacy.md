@@ -14,7 +14,7 @@ Everything else stays local on the server: accounts and passwords, passkeys, all
 |---|---|
 | Chat | the chat messages, attachments and images, the system prompt (AI name, the person's **first name only**, date, your custom instructions, memory entries if memory is on) |
 | Document search | text passages of the documents and the search query (for embeddings); on a hit, the matching passages in the chat |
-| Web search | the search query written by the model |
+| Web search | the search query written by the model – to the model provider or, if it has no search of its own (e.g. Claude), to the search service **Exa** |
 | Images, read-aloud, dictation | the image prompt, the text to read aloud, or the voice recording |
 | Chat titles | the first message of the chat |
 | Reading links (`fetch_url`) | the **server** fetches the public page itself (internal addresses are blocked); the page text then goes to the model as part of the chat |
@@ -28,10 +28,10 @@ Everything else stays local on the server: accounts and passwords, passkeys, all
 
 Always on, no setting needed:
 
-- **No retention requested:** every request to OpenRouter asks for Zero Data Retention (`provider.zdr`) and no data collection by the provider (`data_collection: deny`). This covers chat, web search, embeddings, images, read-aloud and dictation, and it is set in one central place in the code so no call can miss it. It only ever tightens and complements the guardrail in OpenRouter (see below).
+- **No retention requested:** every request to OpenRouter asks for Zero Data Retention (`provider.zdr`) and no data collection by the provider (`data_collection: deny`). This covers chat (including web search), embeddings, images, read-aloud and dictation, and it is set in one central place in the code so no call can miss it. It only ever tightens and complements the guardrail in OpenRouter (see below).
 - **First name only:** the system prompt says "You are talking with <first name>". Surname and family name never reach the model.
 - **Pseudonymous identifier:** chat requests carry a hash of the user ID in the `user` field instead of a name.
-- **Web search through the model provider:** the engine is fixed to `native`. The search runs at the same provider as the answer, with no extra third party such as Exa or Firecrawl.
+- **Web search at the model provider where possible:** the engine is set to `native`. If the provider of the answer has its own search (as of December 2026 e.g. for the OpenAI, Google and xAI models), it runs there. **Claude models have no search of their own at the zero-retention providers (Amazon Bedrock, Google Vertex):** OpenRouter then falls back to the search service [Exa](https://exa.ai), an additional third party.
 - **One key per person:** costs and limits are separate and a key can be revoked individually. Keys are stored in the macOS Keychain (Docker: an encrypted file, the master key kept outside the data volume).
 - **Child protection:** children get a fixed note in the system prompt; image models with content moderation reject unsuitable requests (tested e.g. with `microsoft/mai-image-2.7-flash`).
 
@@ -83,7 +83,7 @@ After any change to the guardrail or models, test once: a chat with web search, 
 
 - **Processing happens at US companies.** OpenRouter is US-based, and the models from Anthropic, OpenAI or Microsoft run at those providers. ZDR means "not stored", not "stays in the EU". That an endpoint really stores nothing rests on the provider's promise and OpenRouter's classification, not on an audit of our own.
 - **EU region:** `eu.openrouter.ai` and the "Europe" region in the guardrail exist only on the Business or Enterprise plan, and there web search and server tools are unavailable. For a family that is usually not practical. If you need "EU only", use an EU-hosted provider or local models (currently not part of the app).
-- **Web search:** ZDR applies to the model request. How long the search provider keeps the query is up to its own policy. For the strictest setup, turn off the “Web search” switch for the children (*Admin → People*).
+- **Web search:** ZDR applies to the model request, not to the search itself. How long the search provider (model provider or Exa) keeps the query is up to its own policy. For the strictest setup, turn off the “Web search” switch for the children (*Admin → People*).
 - **Memory:** memory entries are part of the system prompt and go to the model. For children, the “Memory” switch in *Admin → People* can be turned off per person.
 - **Local is not automatically safe:** protection depends on your network, the Mac login and the family's passwords. Use HTTPS and ideally a VPN, enable “Admin only from home network/VPN” (*Admin → Family & AI*), and check the access rights of the backups.
 

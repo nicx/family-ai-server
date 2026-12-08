@@ -213,8 +213,8 @@ public final class ChatEngine: Sendable {
     func tools(user: User, settings: GlobalSettings, hasDocs: Bool, codeDevice: Store.Device?, modelSupportsTools: Bool) -> [[String: Any]] {
         var t: [[String: Any]] = []
         if user.profile.webSearch {
-            // Datenschutz: feste Engine "native" = Suche des Modellanbieters selbst (kein zusätzlicher Drittanbieter wie Exa);
-            // Modelle ohne eingebaute Suche weichen laut OpenRouter auf Exa aus. Firecrawl scheitert an der ZDR-Guardrail.
+            // Engine "native" = Suche des Modellanbieters, wo es eine gibt. Sonst weicht OpenRouter auf den Drittanbieter Exa
+            // aus – das trifft alle Claude-Modelle bei den ZDR-Anbietern (docs/privacy). Firecrawl scheitert an der ZDR-Guardrail.
             t.append(["type": "openrouter:web_search", "parameters": ["engine": "native", "max_results": settings.webSearchMaxResults]])
         }
         guard modelSupportsTools else { return t }
