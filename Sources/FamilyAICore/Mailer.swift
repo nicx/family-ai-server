@@ -101,6 +101,8 @@ public actor BudgetMonitor {
     public private(set) var statuses: [String: OpenRouter.KeyStatus] = [:]
     public private(set) var errors: [String: String] = [:]
     private var fetched: [String: Date] = [:]
+    private var accountChecked: Date?
+    private var accountBusy = false
 
     public init(store: Store, router: OpenRouter, keys: KeyStore) {
         self.store = store
@@ -128,7 +130,49 @@ public actor BudgetMonitor {
         return await refresh(userId: userId)
     }
 
+    /// 0 = fine, 1 = getting low, 2 = (practically) used up: OpenRouter reserves each answer in advance, so requests
+    /// already fail with a few cents left.
+    public static func accountLevel(remaining: Double, warnBelow: Double, rejected: Bool) -> Int {
+        if remaining < 0.5 || (rejected && remaining < warnBelow) { return 2 }
+        return remaining < warnBelow ? 1 : 0
+    }
+
+    /// Watches the account's prepaid credit and mails once when it gets low and once when it is used up.
+    /// `rejected` = a request just failed with 402: check immediately. Otherwise at most every five minutes.
+    public func checkAccount(rejected: Bool = false) async {
+        if accountBusy { return }
+        if !rejected, let t = accountChecked, Date().timeIntervalSince(t) < 300 { return }
+        accountBusy = true
+        defer { accountBusy = false }
+        guard let settings = try? await store.settings(), settings.accountWarnBelow > 0, let users = try? await store.users() else { return }
+        // Alle Schlüssel gehören zum selben Familienkonto; bevorzugt der des Admins.
+        guard let key = users.sorted(by: { ($0.role == .admin ? 0 : 1) < ($1.role == .admin ? 0 : 1) }).lazy.compactMap({ self.keys.get($0.id) }).first,
+              let remaining = try? await router.accountCredit(key: key) else { return }
+        accountChecked = Date()
+        let level = Self.accountLevel(remaining: remaining, warnBelow: Double(settings.accountWarnBelow), rejected: rejected)
+        let notified = Int((try? await store.meta("account.level")) ?? "0") ?? 0
+        if level == 0 {
+            if notified != 0 { try? await store.setMeta("account.level", "0") }
+            return
+        }
+        guard level > notified else { return }
+        if settings.notifyOnBudget && !settings.mailRecipient.isEmpty {
+            let left = String(format: "%.2f", max(0, remaining))
+            let subject = level == 2 ? "\(settings.aiName): OpenRouter-Guthaben aufgebraucht"
+                                     : "\(settings.aiName): OpenRouter-Guthaben wird knapp (\(left) $)"
+            let body = "Auf dem OpenRouter-Konto sind noch \(left) $.\n\n" +
+                (level == 2 ? "Anfragen werden jetzt abgelehnt – für alle in der Familie, unabhängig von den Limits der einzelnen Schlüssel."
+                            : "Ist es leer, werden alle Anfragen der Familie abgelehnt.") +
+                "\nAufladen: https://openrouter.ai/settings/credits"
+            let failure = await Mailer.send(settings.mailAccount(keys: keys), sender: settings.mailFrom,
+                                            recipient: settings.mailRecipient, subject: subject, body: body)
+            guard failure == nil else { return } // retry next round
+        }
+        try? await store.setMeta("account.level", String(level))
+    }
+
     public func checkAll() async {
+        await checkAccount()
         guard let users = try? await store.users(), let settings = try? await store.settings() else { return }
         for u in users {
             guard let key = keys.get(u.id) else { continue }

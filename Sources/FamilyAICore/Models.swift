@@ -10,6 +10,8 @@ public struct Profile: Codable, Sendable, Equatable {
     public var allowedModels: [String] = []
     /// Model preselected for new chats.
     public var defaultModel: String?
+    /// Own model for coding chats, nil = family setting (`GlobalSettings.codeModel`).
+    public var codeModel: String?
     /// Additional system prompt for this person (e.g. "Lernhelfer").
     public var systemPrompt: String = ""
     public var images: Bool = true
@@ -45,6 +47,7 @@ public struct Profile: Codable, Sendable, Equatable {
         let d = Profile()
         allowedModels = try c.decodeIfPresent([String].self, forKey: .allowedModels) ?? d.allowedModels
         defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
+        codeModel = try c.decodeIfPresent(String.self, forKey: .codeModel)
         systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? d.systemPrompt
         images = try c.decodeIfPresent(Bool.self, forKey: .images) ?? d.images
         voice = try c.decodeIfPresent(Bool.self, forKey: .voice) ?? d.voice
@@ -139,6 +142,8 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
     public var adminLocalOnly: Bool = true
     public var budgetThreshold: Int = 80
     public var notifyOnBudget: Bool = false
+    /// Mail when the account's prepaid credit falls below this many dollars (0 = off). Uses `notifyOnBudget`.
+    public var accountWarnBelow: Int = 3
     public var mailRecipient: String = ""
     public var mailSender: String = ""
     public var smtpHost: String = ""
@@ -154,6 +159,8 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
     public var defaultModel: String = "anthropic/claude-haiku-5.5"
     /// Model for "answer with a stronger model" (empty = feature off). Overridable per person.
     public var escalationModel: String = "anthropic/claude-sonnet-5.5"
+    /// Model for new coding chats (empty = same as for normal chats).
+    public var codeModel: String = ""
 
     public init() {}
 
@@ -175,6 +182,7 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
         adminLocalOnly = try v(.adminLocalOnly, d.adminLocalOnly)
         budgetThreshold = try v(.budgetThreshold, d.budgetThreshold)
         notifyOnBudget = try v(.notifyOnBudget, d.notifyOnBudget)
+        accountWarnBelow = try v(.accountWarnBelow, d.accountWarnBelow)
         mailRecipient = try v(.mailRecipient, d.mailRecipient)
         mailSender = try v(.mailSender, d.mailSender)
         smtpHost = try v(.smtpHost, d.smtpHost)
@@ -185,6 +193,7 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
         webSearchMaxResults = try v(.webSearchMaxResults, d.webSearchMaxResults)
         defaultModel = try v(.defaultModel, d.defaultModel)
         escalationModel = try v(.escalationModel, d.escalationModel)
+        codeModel = try v(.codeModel, d.codeModel)
     }
 }
 

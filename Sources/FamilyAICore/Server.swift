@@ -160,10 +160,11 @@ public final class FamilyServer: Sendable {
 
     func allowedModels(for user: User) async -> [ModelInfo] {
         let models = await catalog.chatModels()
-        // Admins see every model. Everyone else: the default models + personal extras.
+        // Admins see every model. Everyone else: the default models + personal extras (+ coding model if they may code).
         if user.role == .admin { return models }
         let settings = (try? await store.settings()) ?? GlobalSettings()
-        let ids = Set(user.profile.allowedModels + [settings.defaultModel, user.profile.defaultModel ?? ""])
+        let ids = Set(user.profile.allowedModels + [settings.defaultModel, user.profile.defaultModel ?? "",
+                                                    user.profile.code ? Self.codeModelId(user.profile, settings) : ""])
         return models.filter { ids.contains($0.id) }
     }
 
@@ -182,6 +183,18 @@ public final class FamilyServer: Sendable {
             if models.contains(where: { $0.id == candidate }) { return candidate }
         }
         return models.first?.id
+    }
+
+    /// The person's own coding model, otherwise the family's; "" = none configured.
+    public static func codeModelId(_ profile: Profile, _ settings: GlobalSettings) -> String {
+        if let own = profile.codeModel, !own.isEmpty { return own }
+        return settings.codeModel
+    }
+
+    /// Model for coding chats, nil if none is configured (then they use the normal default).
+    func codeModel(for user: User, models: [ModelInfo]) async -> String? {
+        let m = Self.codeModelId(user.profile, (try? await store.settings()) ?? GlobalSettings())
+        return user.profile.code && models.contains(where: { $0.id == m }) ? m : nil
     }
 
     // MARK: - Router
@@ -360,7 +373,8 @@ public final class FamilyServer: Sendable {
             let s = try await session(request)
             let models = await allowedModels(for: s.user)
             let def = await defaultModel(for: s.user, models: models)
-            return HTTP.json(["models": models.map { ["id": $0.id, "name": $0.name, "vision": $0.inputModalities.contains("image"),
+            let code = await codeModel(for: s.user, models: models)
+            return HTTP.json(["codeDefault": code as Any, "models": models.map { ["id": $0.id, "name": $0.name, "vision": $0.inputModalities.contains("image"),
                                                       "tools": $0.supportsTools, "imageOut": $0.outputModalities.contains("image")] },
                               "default": def as Any,
                               "escalation": await escalationModel(for: s.user) != nil])
@@ -438,7 +452,9 @@ public final class FamilyServer: Sendable {
             let models = await allowedModels(for: s.user)
             var model = (o["model"] as? String) ?? ""
             if !models.contains(where: { $0.id == model }) {
-                model = await defaultModel(for: s.user, models: models) ?? ""
+                var fallback = (o["mode"] as? String) == "code" ? await codeModel(for: s.user, models: models) : nil
+                if fallback == nil { fallback = await defaultModel(for: s.user, models: models) }
+                model = fallback ?? ""
             }
             guard !model.isEmpty else { throw APIError.bad("Kein Modell freigegeben") }
             var mode = (o["mode"] as? String) == "code" ? "code" : "chat"
@@ -474,6 +490,14 @@ public final class FamilyServer: Sendable {
                 chat.model = m
             }
             if let mode = o["mode"] as? String {
+                // Mit eigenem Programmier-Modell wechselt das Modell beim Ein- und Ausschalten mit.
+                let models = await allowedModels(for: s.user)
+                if let code = await codeModel(for: s.user, models: models) {
+                    if mode == "code", chat.mode != "code" { chat.model = code }
+                    if mode != "code", chat.mode == "code", chat.model == code {
+                        chat.model = await defaultModel(for: s.user, models: models) ?? chat.model
+                    }
+                }
                 if mode == "code" {
                     guard s.user.profile.code else { throw APIError.forbidden }
                     guard let did = o["deviceId"] as? String, let d = try await store.device(id: did), d.userId == s.user.id else {
@@ -541,6 +565,7 @@ public final class FamilyServer: Sendable {
         let engine = self.engine
         let store = self.store
         let running = self.runningChats
+        let budget = self.budget
         Task.detached {
             await running.begin(chat.id)
             if let userMessage {
@@ -550,6 +575,9 @@ public final class FamilyServer: Sendable {
                 cont.yield(Self.sse(ev.json))
             }
             await running.end(chat.id)
+            // Kontoguthaben im Blick behalten (nach 402 sofort); nebenher, damit eine Mail nichts aufhält.
+            let rejected = final?.meta.error?.hasPrefix("OpenRouter 402") == true
+            Task { await budget.checkAccount(rejected: rejected) }
             if let final { cont.yield(Self.sse(ChatEvent.done(final).json)) }
             if makeTitle, let first = userMessage?.content, !first.isEmpty,
                let title = await engine.makeTitle(user: user, chat: chat, firstMessage: first),
@@ -831,6 +859,7 @@ public final class FamilyServer: Sendable {
             if !["de", "en"].contains(s.language) { s.language = "de" }
             s.retentionDays = max(0, s.retentionDays)
             s.budgetThreshold = min(99, max(1, s.budgetThreshold))
+            s.accountWarnBelow = min(1000, max(0, s.accountWarnBelow))
             s.webSearchMaxResults = min(25, max(1, s.webSearchMaxResults))
             try await store.saveSettings(s)
             return HTTP.encodable(s)

@@ -101,10 +101,31 @@ public final class ChatEngine: Sendable {
         "u_" + SHA256.hash(data: Data(("family-ai:" + userId).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    // MARK: - Prompt caching
+    // Anbieter berechnen einen unveränderten Anfang der Anfrage (Werkzeuge, Systemtext, bisheriger Verlauf) nur mit einem
+    // Bruchteil. Darum darf sich dort von Antwort zu Antwort nichts ändern: keine Uhrzeit im Systemtext, feste Feldreihenfolge
+    // (OpenRouter.request), die Zeit steht an der jeweiligen Nachricht und kommt aus deren gespeichertem Zeitpunkt.
+
+    /// Stamp appended to every message of the person; depends only on the stored time, so replays are byte-identical.
+    static func sentStamp(_ createdAt: Double, language: String) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: language == "en" ? "en_US" : "de_DE")
+        df.dateFormat = language == "en" ? "yyyy-MM-dd HH:mm" : "dd.MM.yyyy, HH:mm 'Uhr'"
+        return (language == "en" ? "[sent: " : "[gesendet: ") + df.string(from: Date(timeIntervalSince1970: createdAt)) + "]"
+    }
+
+    /// Request fields that make caching work: a session id (keeps follow-ups on the same provider) and, for Anthropic
+    /// models, the automatic cache breakpoint (otherwise OpenRouter only caches them under some tool setups).
+    public static func cacheHints(model: String, chatId: String) -> [String: Any] {
+        var h: [String: Any] = ["session_id": "c" + pseudonym(chatId)]
+        if model.hasPrefix("anthropic/") || model.hasPrefix("~anthropic/") { h["cache_control"] = ["type": "ephemeral"] }
+        return h
+    }
+
     func systemPrompt(user: User, settings: GlobalSettings, memories: [Store.Memory], hasDocs: Bool, codeDevice: Store.Device?) -> String {
         let df = DateFormatter()
         df.locale = Locale(identifier: settings.language == "en" ? "en_US" : "de_DE")
-        df.dateFormat = settings.language == "en" ? "EEEE, MMMM d, yyyy, HH:mm" : "EEEE, d. MMMM yyyy, HH:mm 'Uhr'"
+        df.dateFormat = settings.language == "en" ? "EEEE, MMMM d, yyyy" : "EEEE, d. MMMM yyyy"
         var lines: [String] = []
         // Datenschutz: Familienname und Nachname gehen nie an das Modell – nur der Vorname.
         let family = settings.familyName.isEmpty ? "" : (settings.language == "en" ? " of the family" : " der Familie")
@@ -112,10 +133,12 @@ public final class ChatEngine: Sendable {
         if settings.language == "en" {
             lines.append("You are \(settings.aiName), the AI assistant\(family). You are talking with \(name).")
             lines.append("Today is \(df.string(from: Date())). Answer in the language of the person's latest message and never switch language in the middle of an answer, not even after tool results in another language. Use Markdown where it helps.")
+            lines.append("The app appends \"[sent: …]\" to each message of the person. It is not part of what they wrote; use it for the current time and never repeat or mention it otherwise.")
             lines.append("Write formulas without LaTeX, the app does not render it: fractions as 2/3, powers as x², roots as √9, multiplication as · or ×; never use \\( \\), \\[ \\] or $…$.")
         } else {
             lines.append("Du bist \(settings.aiName), die KI\(family). Du sprichst mit \(name).")
             lines.append("Heute ist \(df.string(from: Date())). Antworte in der Sprache der letzten Nachricht der Person und wechsle die Sprache nie mitten in einer Antwort, auch nicht nach Werkzeugergebnissen in einer anderen Sprache. Nutze Markdown, wo es hilft.")
+            lines.append("Hinter jeder Nachricht der Person hängt die App „[gesendet: …]“ an. Das hat sie nicht selbst geschrieben; nutze es für die aktuelle Uhrzeit, wiederhole und erwähne es sonst nicht.")
             lines.append("Schreibe Formeln ohne LaTeX, die App stellt es nicht dar: Brüche als 2/3, Potenzen als x², Wurzeln als √9, Malzeichen als · oder ×; niemals \\( \\), \\[ \\] oder $…$.")
         }
         if user.role == .child {
@@ -274,21 +297,31 @@ public final class ChatEngine: Sendable {
     // MARK: - Messages
 
     /// So viele Bilder des Chats gehen bei jeder Anfrage vollständig mit.
-    static let maxImagesInContext = 3
+    static let maxImagesInContext = 12
+    /// ... und höchstens so viele Bytes (nach dem Verkleinern; als Base64 ein Drittel mehr, Anbieter begrenzen die Anfrage).
+    static let maxImageBytesInContext = 9_000_000
 
     /// Große JPEG-Fotos werden verkleinert; alles andere bleibt unverändert.
     static func shrunkImage(_ data: Data, mime: String) -> (Data, String) {
         let m = mime.lowercased()
-        if m.contains("jpeg") || m.contains("jpg"), let small = AudioConvert.downscaledJPEG(data) { return (small, "image/jpeg") }
+        // Große PNG/WebP (Bildschirmfotos) ebenfalls: bis zu `maxImagesInContext` Bilder gehen in EINE Anfrage.
+        if m.contains("jpeg") || m.contains("jpg") || data.count > 1_000_000, let small = AudioConvert.downscaledJPEG(data) { return (small, "image/jpeg") }
         return (data, mime)
     }
 
-    func buildMessages(system: String, history: [Message]) async -> [[String: Any]] {
+    func buildMessages(system: String, history: [Message], language: String = "de") async -> [[String: Any]] {
         var out: [[String: Any]] = [["role": "system", "content": system]]
-        // Nur die neuesten Fotos gehen vollständig mit; ältere werden bei jeder Anfrage sonst erneut übertragen
-        // (Größe, Kosten). Sie bleiben im Chat sichtbar, Lumi kann sie mit view_image wieder ansehen.
-        var fullImages = Set<String>()
-        for a in history.flatMap(\.attachments).filter({ $0.kind == "image" }).suffix(Self.maxImagesInContext) { fullImages.insert(a.fileId) }
+        // Die neuesten Fotos gehen vollständig mit (verkleinert, aus dem Prompt-Cache billig); erst darüber hinaus nur noch
+        // als Hinweis. Eine knappe Grenze ist teurer: Das Modell lädt fehlende Fotos bei jeder Antwort per view_image nach.
+        var fullImages: [String: (Data, String)] = [:]
+        var imageBytes = 0
+        for a in history.flatMap(\.attachments).filter({ $0.kind == "image" }).suffix(Self.maxImagesInContext).reversed() {
+            guard let data = try? Data(contentsOf: store.filePath(id: a.fileId)) else { continue }
+            let small = Self.shrunkImage(data, mime: a.mime)
+            if !fullImages.isEmpty, imageBytes + small.0.count > Self.maxImageBytesInContext { break }
+            imageBytes += small.0.count
+            fullImages[a.fileId] = small
+        }
         for m in history {
             if m.role == "assistant" {
                 var text = m.content
@@ -304,10 +337,9 @@ public final class ChatEngine: Sendable {
             var parts: [[String: Any]] = []
             var text = m.content
             for a in m.attachments {
-                if a.kind == "image", !fullImages.contains(a.fileId) {
+                if a.kind == "image", fullImages[a.fileId] == nil {
                     text += "\n\n[Bild „\(a.name)“ (file_id: \(a.fileId)) wurde früher gezeigt und ist nicht mehr angehängt – mit view_image kannst du es dir wieder ansehen.]"
-                } else if a.kind == "image", let data = try? Data(contentsOf: store.filePath(id: a.fileId)) {
-                    let (bytes, mime) = Self.shrunkImage(data, mime: a.mime)
+                } else if a.kind == "image", let (bytes, mime) = fullImages[a.fileId] {
                     parts.append(["type": "image_url", "image_url": ["url": "data:\(mime);base64,\(bytes.base64EncodedString())"]])
                 } else if a.kind == "document" {
                     if let t = try? await store.fileText(id: a.fileId), !t.isEmpty {
@@ -320,10 +352,11 @@ public final class ChatEngine: Sendable {
                     }
                 }
             }
+            text += (text.isEmpty ? "" : "\n\n") + Self.sentStamp(m.createdAt, language: language)
             if parts.isEmpty {
                 out.append(["role": "user", "content": text])
             } else {
-                parts.insert(["type": "text", "text": text.isEmpty ? "(Bild)" : text], at: 0)
+                parts.insert(["type": "text", "text": text], at: 0)
                 out.append(["role": "user", "content": parts])
             }
         }
@@ -375,7 +408,7 @@ public final class ChatEngine: Sendable {
             if let summary = comp.summary {
                 fullSystem += "\n\nNOTIZEN ZUM FRÜHEREN CHATVERLAUF: Die älteren Nachrichten dieses Chats sind aus Platzgründen nicht mehr einzeln enthalten (die Person sieht sie weiterhin). Verlass dich auf diese Notizen, erfinde nichts dazu und frag kurz nach, wenn ein Detail fehlt. Hochgeladene Dateien und Bilder kannst du mit read_document bzw. view_image über die file_id wieder ansehen.\n\n\(summary)"
             }
-            var messages = await buildMessages(system: fullSystem, history: comp.live)
+            var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language)
             let toolDefs = tools(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice, modelSupportsTools: supportsTools)
             let imageOut = info?.outputModalities.contains("image") ?? false
 
@@ -386,6 +419,7 @@ public final class ChatEngine: Sendable {
                 // Anfrage mit 402 ab, wenn das Restguthaben des Schlüssels dafür nicht reicht, obwohl die Antwort viel kürzer wäre.
                 var body: [String: Any] = ["model": chat.model, "messages": messages, "user": Self.pseudonym(user.id),
                                            "max_tokens": chat.mode == "code" ? 32_000 : 24_000]
+                body.merge(Self.cacheHints(model: chat.model, chatId: chat.id)) { _, new in new }
                 if !toolDefs.isEmpty { body["tools"] = toolDefs }
                 if imageOut { body["modalities"] = ["image", "text"] }
                 var roundText = ""
@@ -445,7 +479,8 @@ public final class ChatEngine: Sendable {
         } catch {
             var text = "\(error)"
             if let e = error as? OpenRouterError, e.status == 402 {
-                text += "\n\nDas Guthaben bzw. das Monatslimit des OpenRouter-Schlüssels dieser Person ist (fast) aufgebraucht. Ein Elternteil kann das Limit bei OpenRouter erhöhen."
+                // Zwei Ursachen, aus der Meldung nicht sicher unterscheidbar: das gemeinsame Kontoguthaben oder das Schlüssel-Limit
+                text += "\n\nDafür reicht das Geld bei OpenRouter gerade nicht: Entweder ist das Guthaben des Familienkontos (fast) leer – dann betrifft es alle – oder das Limit deines Schlüssels ist erreicht. Ein Elternteil kann unter openrouter.ai Guthaben aufladen oder das Limit erhöhen."
             }
             meta.error = text
             await emit(.error(text))

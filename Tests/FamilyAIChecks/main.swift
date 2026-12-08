@@ -34,7 +34,7 @@ struct FamilyAICoreTests {
     static func runAll() async {
         let t = FamilyAICoreTests()
         t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL(); t.testDownscaledJPEG(); t.testCompactionSplit(); t.testAffordable()
-        t.testMailCurlConfig(); t.testSettingsDefaults(); t.testZdrFilter(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
+        t.testMailCurlConfig(); t.testSettingsDefaults(); t.testZdrFilter(); t.testCacheHints(); t.testCodeModel(); t.testAccountLevel(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         do { try await t.testCompactionFlow() } catch { check(false, "Komprimierung: \(error)") }
         await t.testRunnerHubRoundtrip()
@@ -215,9 +215,9 @@ struct FamilyAICoreTests {
     }
 
     func testPrivacy() {
-        check(ChatEngine.firstName("Hanna Mustermann") == "Hanna", "first name only")
-        check(ChatEngine.firstName("  Max   von Beispiel ") == "Max", "first name ignores extra spaces")
-        check(ChatEngine.firstName("Timo") == "Timo" && ChatEngine.firstName("") == "", "single / empty name")
+        check(ChatEngine.firstName("Erika Mustermann") == "Erika", "first name only")
+        check(ChatEngine.firstName("  Alex   von Beispiel ") == "Alex", "first name ignores extra spaces")
+        check(ChatEngine.firstName("Robin") == "Robin" && ChatEngine.firstName("") == "", "single / empty name")
         let id = "7C1F2D9A-1111-2222-3333-444455556666"
         let p = ChatEngine.pseudonym(id)
         check(p == ChatEngine.pseudonym(id) && p != ChatEngine.pseudonym(id + "x"), "pseudonym stable and distinct")
@@ -375,6 +375,33 @@ struct FamilyAICoreTests {
         check(ModelCatalog.zdrOnly(all, zdr: []).count == 2, "unknown ZDR list hides nothing")
     }
 
+    func testCacheHints() {
+        let a = ChatEngine.cacheHints(model: "anthropic/claude-sonnet-5.5", chatId: "chat-1")
+        let b = ChatEngine.cacheHints(model: "openai/gpt-6.2-sol", chatId: "chat-1")
+        check(a["cache_control"] != nil && b["cache_control"] == nil, "cache breakpoint only for Anthropic")
+        let sid = a["session_id"] as? String ?? ""
+        check(sid == b["session_id"] as? String && !sid.contains("chat-1"), "session id stable per chat and pseudonymous")
+    }
+
+    func testCodeModel() {
+        var s = GlobalSettings(); var p = Profile()
+        check(FamilyServer.codeModelId(p, s).isEmpty, "no coding model by default")
+        s.codeModel = "a/family"
+        check(FamilyServer.codeModelId(p, s) == "a/family", "family coding model applies")
+        p.codeModel = "b/own"
+        check(FamilyServer.codeModelId(p, s) == "b/own", "own coding model wins")
+        let back = try? JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(p))
+        check(back?.codeModel == "b/own", "own coding model is stored")
+    }
+
+    func testAccountLevel() {
+        check(BudgetMonitor.accountLevel(remaining: 12, warnBelow: 3, rejected: false) == 0, "enough credit")
+        check(BudgetMonitor.accountLevel(remaining: 2.9, warnBelow: 3, rejected: false) == 1, "low credit warns")
+        check(BudgetMonitor.accountLevel(remaining: 0.3, warnBelow: 3, rejected: false) == 2, "nearly empty")
+        check(BudgetMonitor.accountLevel(remaining: 0.51, warnBelow: 3, rejected: true) == 2, "rejected while low = used up")
+        check(BudgetMonitor.accountLevel(remaining: 17, warnBelow: 3, rejected: true) == 0, "rejection with enough credit is not the account")
+    }
+
     func testSettingsDefaults() {
         let s = GlobalSettings()
         check(!s.defaultModel.isEmpty && !s.escalationModel.isEmpty, "default and escalation model set")
@@ -459,7 +486,7 @@ struct FamilyAICoreTests {
         XCTAssertNil(XlsxWriter.number("0123")); XCTAssertNil(XlsxWriter.number("abc"))
     }
 
-    static let chartMarkdown = "Diagramm: balken\n\n| Fach | Max | Hanna |\n|---|---|---|\n| Mathe | 2,5 | 1,7 |\n| Deutsch | 3 | 2 |\n| Physik | 1,5 | 3,5 |\n"
+    static let chartMarkdown = "Diagramm: balken\n\n| Fach | Alex | Erika |\n|---|---|---|\n| Mathe | 2,5 | 1,7 |\n| Deutsch | 3 | 2 |\n| Physik | 1,5 | 3,5 |\n"
     static let icsMarkdown = "| Titel | Beginn | Ende | Ort | Wiederholung |\n|---|---|---|---|---|\n| Physik KA 1 | 2026-12-03 | | Schule | |\n| Training, Halle 2 | 05.12.2026 17:30 | 05.12.2026 19:00 | Sporthalle | wöchentlich |\n"
 
     func testDocumentFactoryExtra() {

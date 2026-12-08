@@ -75,7 +75,8 @@ public final class OpenRouter: Sendable {
             provider["data_collection"] = "deny"
             body["provider"] = provider
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            r.httpBody = try JSONSerialization.data(withJSONObject: body)
+            // Feste Feldreihenfolge: sonst wechselt sie zufällig zwischen zwei Anfragen und der Prompt-Cache greift nicht.
+            r.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         } else if let json {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try JSONSerialization.data(withJSONObject: json)
@@ -359,6 +360,16 @@ public final class OpenRouter: Sendable {
                          usage: (d["usage"] as? NSNumber)?.doubleValue,
                          reset: d["limit_reset"] as? String,
                          label: d["label"] as? String)
+    }
+
+    /// Prepaid credit left on the OpenRouter account, shared by all its keys. A key's own limit says nothing about it.
+    public func accountCredit(key: String) async throws -> Double {
+        let req = try request("credits", key: key, method: "GET")
+        let (data, resp) = try await session.data(for: req)
+        let obj = try JSONSerialization.jsonObject(with: checked(data, resp)) as? [String: Any]
+        guard let d = obj?["data"] as? [String: Any], let total = (d["total_credits"] as? NSNumber)?.doubleValue,
+              let used = (d["total_usage"] as? NSNumber)?.doubleValue else { throw OpenRouterError(status: 0, message: "Kein Kontostand") }
+        return total - used
     }
 
     /// Public model catalog (no key needed). Ohne `output_modalities=all` liefert OpenRouter nur Modelle mit Text-Ausgabe –

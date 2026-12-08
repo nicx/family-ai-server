@@ -377,7 +377,7 @@ async function startApp() {
   if (!S.me.hasKey) { els.notice.textContent = t("noKey"); els.notice.classList.remove("hidden"); }
 
   const m = await api("GET", "models");
-  S.models = m.models; S.defaultModel = m.default;
+  S.models = m.models; S.defaultModel = m.default; S.codeModel = m.codeDefault || null;
   S.escalation = !!m.escalation;
   fillModelSelect(S.defaultModel);
   if (p.code) S.devices = await api("GET", "devices").catch(() => []);
@@ -517,6 +517,12 @@ async function route() {
   showEmpty();
 }
 
+// Vorauswahl für einen neuen Chat: beim Programmieren das eigene Modell (falls eingestellt), sonst das zuletzt gewählte.
+function newChatModel(mode) {
+  if (mode === "code" && S.codeModel) return S.codeModel;
+  const last = store.get("lastModel");
+  return last && S.models.some((m) => m.id === last) ? last : S.defaultModel;
+}
 function setComposerVisible(v) { els.composer.classList.toggle("hidden", !v); }
 
 function showEmpty(mode = "chat", deviceId = null) {
@@ -525,7 +531,7 @@ function showEmpty(mode = "chat", deviceId = null) {
   setComposerVisible(true);
   updateCodeBtn();
   els.modelSelect.disabled = false;
-  fillModelSelect(store.get("lastModel", S.defaultModel) && S.models.some((m) => m.id === store.get("lastModel")) ? store.get("lastModel") : S.defaultModel);
+  fillModelSelect(newChatModel(mode));
   const sug = t("suggestions").filter((s, i) => i !== 2 || S.me.user.profile.images);
   els.inner.replaceChildren(h("div", { class: "empty" },
     h("img", { src: "/icon-192.png", alt: "" }),
@@ -579,9 +585,11 @@ async function setCodeMode(mode, deviceId) {
     els.inner.append(notice);
     scrollDown(true);
     const c = S.chats.find((x) => x.id === S.chat.id);
-    if (c) { c.mode = S.chat.mode; c.deviceId = S.chat.deviceId; }
+    if (c) { c.mode = S.chat.mode; c.deviceId = S.chat.deviceId; c.model = S.chat.model; }
+    fillModelSelect(S.chat.model);
   } else {
     S.newMode = mode; S.newDevice = deviceId;
+    if (S.codeModel) fillModelSelect(newChatModel(mode));
   }
   updateCodeBtn();
   renderChatList();
@@ -666,7 +674,8 @@ async function openKid(kidId) {
 
 async function onModelChange() {
   const model = els.modelSelect.value;
-  store.set("lastModel", model);
+  // Die Wahl in einem Programmier-Chat soll nicht die Vorauswahl der normalen Chats ändern.
+  if (!(S.codeModel && codeState().mode === "code")) store.set("lastModel", model);
   if (S.chat && !S.readOnly) {
     S.chat = await api("PATCH", `chats/${S.chat.id}`, { model });
   }
@@ -1363,12 +1372,15 @@ async function editUser(u, listBox) {
     apiKey: h("input", { type: "password", placeholder: u?.hasKey ? "••••••• (" + t("keepKey") + ")" : "sk-or-…" }),
     systemPrompt: h("textarea", { rows: 4 }, p.systemPrompt || ""),
     defaultModel: h("select", {}, h("option", { value: "" }, t("familyDefault")), catalog.map((m) => h("option", { value: m.id }, m.name))),
+    codeModel: h("select", {}, h("option", { value: "" }, t("familyDefault")), catalog.map((m) => h("option", { value: m.id }, m.name))),
     escalation: h("select", {}, h("option", { value: "" }, t("familyDefault")), h("option", { value: "off" }, t("escalationOff")),
       catalog.map((m) => h("option", { value: m.id }, m.name))),
   };
   f.role.value = u?.role || "child";
   if (p.defaultModel && !catalog.some((m) => m.id === p.defaultModel)) f.defaultModel.append(h("option", { value: p.defaultModel }, `${p.defaultModel} (${t("modelUnavailable")})`));
   f.defaultModel.value = p.defaultModel || "";
+  if (p.codeModel && !catalog.some((m) => m.id === p.codeModel)) f.codeModel.append(h("option", { value: p.codeModel }, `${p.codeModel} (${t("modelUnavailable")})`));
+  f.codeModel.value = p.codeModel || "";
   if (p.escalationModel && p.escalationModel !== "off" && !catalog.some((m) => m.id === p.escalationModel)) f.escalation.append(h("option", { value: p.escalationModel }, `${p.escalationModel} (${t("modelUnavailable")})`));
   f.escalation.value = p.escalationModel || "";
   const picker = modelPicker(catalog, p.allowedModels);
@@ -1385,7 +1397,7 @@ async function editUser(u, listBox) {
     field(t("apiKey"), f.apiKey),
     h("h3", {}, t("features")), featBox,
     h("h3", { style: "margin-top:16px" }, t("allowedModels")), h("p", { class: "hint" }, t("allowedModelsHint")), picker.el,
-    field(t("defaultModel"), f.defaultModel), field(t("escalationModel"), f.escalation), h("p", { class: "hint" }, t("escalationHint")), field(t("systemPrompt"), f.systemPrompt),
+    field(t("defaultModel"), f.defaultModel), field(t("personCodeModel"), f.codeModel), field(t("escalationModel"), f.escalation), h("p", { class: "hint" }, t("escalationHint")), field(t("systemPrompt"), f.systemPrompt),
     err,
     h("div", { class: "row", style: "margin-top:8px" },
       !isNew ? h("button", { class: "btn danger", onclick: async () => {
@@ -1398,7 +1410,7 @@ async function editUser(u, listBox) {
       h("button", { class: "btn primary", onclick: async () => {
         err.textContent = "";
         const profile = { ...p, images: feats.images, voice: feats.voice, webSearch: feats.webSearch, memory: feats.memory, documents: feats.documents,
-          code: feats.code, parentalView: feats.parentalView, learningMode: feats.learningMode, showCosts: feats.showCosts, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, systemPrompt: f.systemPrompt.value };
+          code: feats.code, parentalView: feats.parentalView, learningMode: feats.learningMode, showCosts: feats.showCosts, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, codeModel: f.codeModel.value || null, systemPrompt: f.systemPrompt.value };
         const body = { displayName: f.displayName.value, role: f.role.value, profile };
         if (f.password.value) body.password = f.password.value;
         if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();
@@ -1451,12 +1463,13 @@ async function familyTab() {
       field(t("embedModel"), sel("embedModel", (m) => m.out.includes("embeddings"))),
       field(t("titleModel"), sel("titleModel", (m) => m.out.includes("text"))),
       field(t("defaultModel"), sel("defaultModel", (m) => m.out.includes("text"))),
+      field(t("codeModel"), sel("codeModel", (m) => m.out.includes("text"))),
       field(t("escalationModel"), sel("escalationModel", (m) => m.out.includes("text"))),
       field(t("retention"), inp("retentionDays", "number")),
       field(t("webResults"), inp("webSearchMaxResults", "number"))),
     h("h3", { style: "margin-top:16px" }, t("mail")),
     h("div", { class: "card" }, sw(t("notifyBudget"), s.notifyOnBudget, (e) => (s.notifyOnBudget = e.target.checked))),
-    h("div", { class: "grid2" }, field(t("threshold"), inp("budgetThreshold", "number")), field(t("mailTo"), inp("mailRecipient", "email")),
+    h("div", { class: "grid2" }, field(t("threshold"), inp("budgetThreshold", "number")), field(t("accountWarn"), inp("accountWarnBelow", "number")), field(t("mailTo"), inp("mailRecipient", "email")),
       field(t("mailFrom"), inp("mailSender", "email")), field(t("smtpHost"), inp("smtpHost")), field(t("smtpPort"), inp("smtpPort", "number")),
       field(t("smtpSecurity"), smtpSec), field(t("smtpUser"), inp("smtpUser")), field(t("smtpPassword"), smtpPw)),
     err,
