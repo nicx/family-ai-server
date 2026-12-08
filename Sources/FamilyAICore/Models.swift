@@ -104,7 +104,16 @@ public struct MessageMeta: Codable, Sendable, Equatable {
     public var tools: [String]?
     /// Werkzeugaufrufe mit gekürzten Argumenten und Ergebnissen – nur zur Fehlersuche (Admin), nicht fürs Modell.
     public var toolLog: [ToolLogEntry]?
+    /// Je Anfrage an das Modell (eine pro Werkzeugrunde): Anbieter und Cache-Treffer – zur Kostenanalyse.
+    public var cacheLog: [CacheStat]?
     public var error: String?
+}
+
+public struct CacheStat: Codable, Sendable, Equatable {
+    public var provider: String?
+    public var prompt: Int
+    public var cached: Int
+    public var written: Int
 }
 
 public struct ToolLogEntry: Codable, Sendable, Equatable {

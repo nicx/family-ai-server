@@ -381,6 +381,10 @@ struct FamilyAICoreTests {
         check(a["cache_control"] != nil && b["cache_control"] == nil, "cache breakpoint only for Anthropic")
         let sid = a["session_id"] as? String ?? ""
         check(sid == b["session_id"] as? String && !sid.contains("chat-1"), "session id stable per chat and pseudonymous")
+        let order = (a["provider"] as? [String: Any])?["order"] as? [String]
+        check(order == ["amazon-bedrock", "google-vertex"] && b["provider"] == nil, "fixed provider order only for Anthropic")
+        let u = OpenRouter.parseUsage(["prompt_tokens": 100, "prompt_tokens_details": ["cached_tokens": 90, "cache_write_tokens": 8]])
+        check(u.cachedTokens == 90 && u.cacheWriteTokens == 8, "cache hits are read from usage")
     }
 
     func testCodeModel() {

@@ -115,10 +115,15 @@ public final class ChatEngine: Sendable {
     }
 
     /// Request fields that make caching work: a session id (keeps follow-ups on the same provider) and, for Anthropic
-    /// models, the automatic cache breakpoint (otherwise OpenRouter only caches them under some tool setups).
+    /// models, the automatic cache breakpoint (otherwise OpenRouter only caches them under some tool setups) plus a fixed
+    /// provider order: every provider has its own cache, so switching between them pays the whole history again.
+    /// The others stay available as fallback (`allow_fallbacks` is on by default).
     public static func cacheHints(model: String, chatId: String) -> [String: Any] {
         var h: [String: Any] = ["session_id": "c" + pseudonym(chatId)]
-        if model.hasPrefix("anthropic/") || model.hasPrefix("~anthropic/") { h["cache_control"] = ["type": "ephemeral"] }
+        if model.hasPrefix("anthropic/") || model.hasPrefix("~anthropic/") {
+            h["cache_control"] = ["type": "ephemeral"]
+            h["provider"] = ["order": ["amazon-bedrock", "google-vertex"]]
+        }
         return h
     }
 
@@ -446,6 +451,8 @@ public final class ChatEngine: Sendable {
                             totalCost += usage.cost ?? 0
                             meta.promptTokens = (meta.promptTokens ?? 0) + (usage.promptTokens ?? 0)
                             meta.completionTokens = (meta.completionTokens ?? 0) + (usage.completionTokens ?? 0)
+                            meta.cacheLog = (meta.cacheLog ?? []) + [CacheStat(provider: usage.provider, prompt: usage.promptTokens ?? 0,
+                                                                               cached: usage.cachedTokens ?? 0, written: usage.cacheWriteTokens ?? 0)]
                         }
                     }
                 }

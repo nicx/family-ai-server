@@ -30,6 +30,10 @@ public struct Usage: Sendable, Codable {
     public var completionTokens: Int?
     public var cost: Double?
     public var webSearchRequests: Int?
+    public var cachedTokens: Int?
+    public var cacheWriteTokens: Int?
+    /// Anbieter, der die Anfrage tatsächlich beantwortet hat (steht in den Stream-Blöcken, nicht im usage-Objekt).
+    public var provider: String?
 }
 
 public struct ModelInfo: Codable, Sendable {
@@ -142,6 +146,7 @@ public final class OpenRouter: Sendable {
                     var calls: [Int: ToolCall] = [:]
                     var finish: String?
                     var usage: Usage?
+                    var provider: String?
                     var seenImages = Set<String>()
                     var seenSources = Set<String>()
                     for try await line in lines {
@@ -154,6 +159,7 @@ public final class OpenRouter: Sendable {
                         if let err = obj["error"] as? [String: Any] {
                             throw OpenRouterError(status: (err["code"] as? Int) ?? 0, message: (err["message"] as? String) ?? "Stream-Fehler")
                         }
+                        if let p = obj["provider"] as? String, !p.isEmpty { provider = p }
                         if let u = obj["usage"] as? [String: Any] { usage = Self.parseUsage(u) }
                         guard let choices = obj["choices"] as? [[String: Any]], let choice = choices.first else { continue }
                         if let fr = choice["finish_reason"] as? String { finish = fr }
@@ -195,6 +201,7 @@ public final class OpenRouter: Sendable {
                         if c.id.isEmpty { c.id = "call_" + newID().prefix(8) }
                         return c
                     }
+                    usage?.provider = provider
                     continuation.yield(.finished(toolCalls: ordered, finishReason: finish, usage: usage))
                     continuation.finish()
                 } catch {
@@ -223,13 +230,17 @@ public final class OpenRouter: Sendable {
         #endif
     }
 
-    static func parseUsage(_ u: [String: Any]) -> Usage {
+    public static func parseUsage(_ u: [String: Any]) -> Usage {
         var usage = Usage()
         usage.promptTokens = u["prompt_tokens"] as? Int
         usage.completionTokens = u["completion_tokens"] as? Int
         usage.cost = (u["cost"] as? NSNumber)?.doubleValue
         if let s = u["server_tool_use_details"] as? [String: Any] {
             usage.webSearchRequests = s["web_search_requests"] as? Int
+        }
+        if let d = u["prompt_tokens_details"] as? [String: Any] {
+            usage.cachedTokens = d["cached_tokens"] as? Int
+            usage.cacheWriteTokens = d["cache_write_tokens"] as? Int
         }
         return usage
     }
