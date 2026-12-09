@@ -161,6 +161,9 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .msg.user .bubble { background: var(--user-bubble); padding: 10px 14px; border-radius: 18px 18px 4px 18px; max-width: 85%; white-space: pre-wrap; word-wrap: break-word; }
 .msg.assistant .bubble { flex: 1; }
 .msg .ai-avatar { width: 30px; height: 30px; border-radius: 9px; flex: none; margin-top: 2px; }
+.msg-time { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.msg.user .msg-time { text-align: right; }
+.notice.day-mark { margin: 14px auto; font-weight: 600; }
 .msg-actions { display: flex; gap: 2px; margin-top: 6px; opacity: .0; transition: opacity .15s; }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions.show { opacity: 1; }
 .msg-actions .icon-btn { width: 32px; height: 32px; }
@@ -344,3 +347,4 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .ov-bars { display: flex; align-items: flex-end; gap: 3px; height: 64px; }
 .ov-bar { flex: 1; background: var(--accent, #7c5cff); border-radius: 3px 3px 0 0; min-width: 3px; }
 .ov-report { margin-top: 12px; }
+.chat-item .hint { white-space: nowrap; }

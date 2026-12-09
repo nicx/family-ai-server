@@ -434,6 +434,10 @@ function codeMark(c) {
     c.running ? h("span", { class: "run-dot badge" }) : null);
 }
 
+// Uhrzeiten für die Elternansicht: wann ein Chat zuletzt benutzt wurde, und wann jede Nachricht kam.
+const fmtClock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function fmtLast(c) { return `${new Date(c.updatedAt * 1000).toLocaleDateString()}, ${fmtClock(c.updatedAt)}`; }
+
 function renderChatList() {
   const groups = { [t("today")]: [], [t("yesterday")]: [], [t("week")]: [], [t("older")]: [] };
   const now = new Date(); const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
@@ -666,7 +670,7 @@ async function openKid(kidId) {
     kidOverview(kidId),
     h("h3", { style: "margin: 20px 0 8px" }, t("ovChats")),
     chats.length ? chats.map((c) => h("a", { class: "chat-item", href: `#/c/${c.id}` }, h("span", { class: "title" }, c.title),
-      h("span", { class: "hint" }, new Date(c.updatedAt * 1000).toLocaleDateString()))) : h("p", { class: "hint" }, "–"),
+      h("span", { class: "hint" }, fmtLast(c)))) : h("p", { class: "hint" }, "–"),
     h("h3", { style: "margin: 24px 0 8px" }, t("memory")),
     h("p", { class: "hint" }, t("kidMemoryHint", { ai: S.me.aiName, name: kid?.displayName || "" })),
     memories.length ? memories.map((m) => h("div", { class: "list-item" }, h("div", { class: "grow" }, m.content))) : h("p", { class: "hint" }, "–")));
@@ -685,7 +689,14 @@ async function onModelChange() {
 function renderMessages() {
   els.inner.replaceChildren();
   if (S.readOnly) els.inner.append(h("div", { class: "notice" }, t("readOnly", { name: S.ownerName })));
-  S.messages.forEach((m, i) => els.inner.append(messageEl(m, i === S.messages.length - 1)));
+  let lastDay = "";
+  S.messages.forEach((m, i) => {
+    if (S.readOnly) {
+      const day = new Date(m.createdAt * 1000).toLocaleDateString();
+      if (day !== lastDay) { lastDay = day; els.inner.append(h("div", { class: "notice day-mark" }, day)); }
+    }
+    els.inner.append(messageEl(m, i === S.messages.length - 1));
+  });
   scrollDown(true);
 }
 
@@ -781,7 +792,8 @@ function sourcesEl(list) {
 }
 function messageEl(m, isLast) {
   if (m.role === "user") {
-    return h("div", { class: "msg user" }, h("div", { class: "bubble" }, m.content, attachmentsEl(m.attachments)));
+    return h("div", { class: "msg user" }, h("div", { class: "bubble" }, m.content, attachmentsEl(m.attachments),
+      S.readOnly ? h("span", { class: "msg-time" }, fmtClock(m.createdAt)) : null));
   }
   const body = h("div", { class: "md" });
   body.innerHTML = renderMarkdown(m.content);
@@ -798,6 +810,7 @@ function messageEl(m, isLast) {
     h("div", { class: "bubble" }, body, attachmentsEl(m.attachments),
       sourcesEl(meta.sources),
       meta.error ? h("div", { class: "error-text" }, meta.error) : null,
+      S.readOnly ? h("div", { class: "msg-time" }, fmtClock(m.createdAt)) : null,
       actions));
 }
 
