@@ -95,6 +95,31 @@ final class ServerController: ObservableObject {
         return mountedOn == volume ? nil : "\(volume) ist nicht eingehängt"
     }
 
+    enum FolderProbe: Sendable { case ok, failed(String), timedOut }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+
+    /// Creates the folder on a background thread and gives up after `timeout` seconds
+    /// (the blocked thread finishes by itself once the permission prompt is answered).
+    nonisolated static func probeFolder(_ dir: URL, timeout: TimeInterval) async -> FolderProbe {
+        await withCheckedContinuation { cont in
+            let once = Once()
+            DispatchQueue.global().async {
+                let result: FolderProbe
+                do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); result = .ok }
+                catch { result = .failed("\(error)") }
+                if once.claim() { cont.resume(returning: result) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if once.claim() { cont.resume(returning: .timedOut) }
+            }
+        }
+    }
+
     /// Copies the data folder (server stopped for a consistent SQLite snapshot).
     func backup() async -> Bool {
         let fm = FileManager.default
@@ -104,12 +129,21 @@ final class ServerController: ObservableObject {
             lastBackupError = problem
             return false
         }
+        // Probe the target BEFORE stopping the server: on a network volume the first access
+        // can block on macOS's "Netzwerkvolumes" permission prompt (at night nobody answers),
+        // and the server must not stand still meanwhile.
+        switch await Self.probeFolder(dir, timeout: 45) {
+        case .ok: break
+        case .failed(let error):
+            log("Backup fehlgeschlagen: \(error)"); lastBackupError = "Ordner nicht anlegbar"; return false
+        case .timedOut:
+            log("Backup übersprungen: keine Antwort vom Ordner (wartet macOS auf die Freigabe „Netzwerkvolumes“?)")
+            lastBackupError = "Freigabe für Netzwerkvolumes fehlt oder offen"
+            return false
+        }
         let wasRunning = task != nil
         if wasRunning { await stop() }
         defer { if wasRunning { start() } }
-        do { try fm.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
-            log("Backup fehlgeschlagen: \(error)"); lastBackupError = "Ordner nicht anlegbar"; return false
-        }
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd_HH-mm"
         let dest = dir.appendingPathComponent("family-ai-\(df.string(from: Date()))")
         let p = Process()
