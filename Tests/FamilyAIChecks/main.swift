@@ -34,7 +34,7 @@ struct FamilyAICoreTests {
     static func runAll() async {
         let t = FamilyAICoreTests()
         t.testChunking(); t.testCosine(); t.testPrivateAddresses(); t.testPasswords(); t.testSpeakable(); t.testUsernames(); t.testDataURL(); t.testDownscaledJPEG(); t.testCompactionSplit(); t.testAffordable()
-        t.testMailCurlConfig(); t.testSettingsDefaults(); t.testZdrFilter(); t.testCacheHints(); t.testCodeModel(); t.testAccountLevel(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
+        t.testMailCurlConfig(); t.testSettingsDefaults(); t.testZdrFilter(); t.testRequestShape(); t.testCacheHints(); t.testCodeModel(); t.testAccountLevel(); t.testPrivacy(); t.testDocuments(); t.testEncryptedKeyStore(); t.testTrustedProxies(); t.testSetupCode(); t.testBudgetStatus()
         do { try await t.testStoreRoundtrip() } catch { check(false, "Store: \(error)") }
         do { try await t.testCompactionFlow() } catch { check(false, "Komprimierung: \(error)") }
         await t.testRunnerHubRoundtrip()
@@ -373,6 +373,17 @@ struct FamilyAICoreTests {
         let all = [m("a/with-zdr"), m("b/without")]
         check(ModelCatalog.zdrOnly(all, zdr: ["a/with-zdr"]).map(\.id) == ["a/with-zdr"], "models without ZDR provider are hidden")
         check(ModelCatalog.zdrOnly(all, zdr: []).count == 2, "unknown ZDR list hides nothing")
+    }
+
+    func testRequestShape() {
+        let body: [String: Any] = ["model": "m/x", "max_tokens": 10, "stream": true, "messages": [
+            ["role": "system", "content": "geheimer Text"],
+            ["role": "user", "content": [["type": "text", "text": "hallo"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,AAAA"]]]],
+            ["role": "assistant", "content": NSNull(), "tool_calls": [["id": "1"], ["id": "2"]]],
+            ["role": "tool", "tool_call_id": "1", "content": "ok"]]]
+        let s = OpenRouter.requestShape(body)
+        check(s.contains("Nachrichten 4, Bilder 1") && s.contains("tool_calls 2") && s.contains("tool_call_id") && s.contains("ohne Inhalt"), "request shape lists roles, images, tool calls")
+        check(!s.contains("geheimer") && !s.contains("hallo"), "request shape contains no chat content")
     }
 
     func testCacheHints() {

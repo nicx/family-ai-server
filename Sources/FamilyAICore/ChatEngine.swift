@@ -490,6 +490,7 @@ public final class ChatEngine: Sendable {
                 text += "\n\nDafür reicht das Geld bei OpenRouter gerade nicht: Entweder ist das Guthaben des Familienkontos (fast) leer – dann betrifft es alle – oder das Limit deines Schlüssels ist erreicht. Ein Elternteil kann unter openrouter.ai Guthaben aufladen oder das Limit erhöhen."
             }
             meta.error = text
+            meta.errorDetail = (error as? OpenRouterError)?.detail
             await emit(.error(text))
         }
         meta.cost = totalCost > 0 ? totalCost : nil

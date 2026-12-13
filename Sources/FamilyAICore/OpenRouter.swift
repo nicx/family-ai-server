@@ -6,6 +6,8 @@ import FoundationNetworking
 public struct OpenRouterError: Error, CustomStringConvertible {
     public let status: Int
     public let message: String
+    /// Nur zur Fehlersuche: Aufbau der Anfrage (ohne Inhalte) und die rohe Antwort des Anbieters.
+    public var detail: String?
     public var description: String { status > 0 ? "OpenRouter \(status): \(message)" : message }
 }
 
@@ -100,6 +102,40 @@ public final class OpenRouter: Sendable {
         return String(data: data.prefix(500), encoding: .utf8) ?? "Fehler"
     }
 
+    /// Aufbau einer Anfrage ohne Inhalte (Rollen, Teile, Bildgrößen) – damit sich ein unklarer 400er später einordnen lässt.
+    public static func requestShape(_ body: [String: Any]) -> String {
+        var parts: [String] = []
+        parts.append("Modell \((body["model"] as? String) ?? "?"), max_tokens \((body["max_tokens"] as? Int).map(String.init) ?? "-")")
+        parts.append("Felder: " + body.keys.filter { $0 != "messages" }.sorted().joined(separator: ","))
+        var total = 0, images = 0, imageBytes = 0
+        var lines: [String] = []
+        for (i, m) in ((body["messages"] as? [[String: Any]]) ?? []).enumerated() {
+            let role = (m["role"] as? String) ?? "?"
+            var desc = role
+            if let c = m["content"] as? String { desc += " text \(c.count)"; total += c.utf8.count }
+            else if let arr = m["content"] as? [[String: Any]] {
+                var kinds: [String] = []
+                for p in arr {
+                    let t = (p["type"] as? String) ?? "?"
+                    if t == "image_url", let u = (p["image_url"] as? [String: Any])?["url"] as? String {
+                        images += 1; imageBytes += u.utf8.count; total += u.utf8.count
+                        kinds.append("bild \(u.utf8.count / 1000) kB")
+                    } else { kinds.append(t); total += ((p["text"] as? String)?.utf8.count ?? 0) }
+                }
+                desc += " [" + kinds.joined(separator: ", ") + "]"
+            } else if m["content"] == nil || m["content"] is NSNull { desc += " ohne Inhalt" }
+            if let tc = m["tool_calls"] as? [[String: Any]] { desc += " tool_calls \(tc.count)" }
+            if m["tool_call_id"] != nil { desc += " tool_call_id" }
+            lines.append("\(i): \(desc)")
+        }
+        parts.append("Nachrichten \(lines.count), Bilder \(images) (\(imageBytes / 1000) kB), Text+Bilder \(total / 1000) kB")
+        return parts.joined(separator: "\n") + "\n" + lines.joined(separator: "\n")
+    }
+
+    static func failureDetail(body: [String: Any], raw: String) -> String {
+        requestShape(body) + "\nAntwort: " + String(raw.prefix(1500))
+    }
+
     private func checked(_ data: Data, _ resp: URLResponse) throws -> Data {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
@@ -132,7 +168,7 @@ public final class OpenRouter: Sendable {
                         // 402 „can only afford N“: Restguthaben (z. B. Monatslimit des Schlüssels) reicht für die reservierten
                         // Ausgabe-Tokens nicht – einmal mit dem, was noch bezahlbar ist, erneut versuchen
                         guard status == 402, let n = Self.affordableTokens(message), n >= 500 else {
-                            throw OpenRouterError(status: status, message: message)
+                            throw OpenRouterError(status: status, message: message, detail: Self.failureDetail(body: b, raw: text))
                         }
                         b["max_tokens"] = n - n / 10
                         req = try request("chat/completions", key: key, json: b)

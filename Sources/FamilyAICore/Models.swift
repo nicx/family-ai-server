@@ -107,6 +107,8 @@ public struct MessageMeta: Codable, Sendable, Equatable {
     /// Je Anfrage an das Modell (eine pro Werkzeugrunde): Anbieter und Cache-Treffer – zur Kostenanalyse.
     public var cacheLog: [CacheStat]?
     public var error: String?
+    /// Zur Fehlersuche: Aufbau der fehlgeschlagenen Anfrage und rohe Anbieter-Antwort (ohne Chatinhalte).
+    public var errorDetail: String?
 }
 
 public struct CacheStat: Codable, Sendable, Equatable {
