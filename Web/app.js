@@ -1089,12 +1089,13 @@ async function record({ autoStop = false, onLevel } = {}) {
     };
   });
   rec.start(250);
+  let spoke = false, silentSince = performance.now(); // Pegel-Zustand (für Autostopp, Live-Text und Stille-Erkennung)
   if (autoStop || onLevel) {
     ctx = new AudioContext();
     const an = ctx.createAnalyser(); an.fftSize = 1024;
     ctx.createMediaStreamSource(streamM).connect(an);
     const data = new Uint8Array(an.fftSize);
-    let spoke = false, silentSince = performance.now(); const started = performance.now();
+    const started = performance.now();
     const loop = () => {
       an.getByteTimeDomainData(data);
       let sum = 0; for (const v of data) sum += (v - 128) ** 2;
@@ -1111,12 +1112,19 @@ async function record({ autoStop = false, onLevel } = {}) {
     };
     loop();
   }
-  return { stop: () => rec.state !== "inactive" && rec.stop(), done };
+  return {
+    stop: () => rec.state !== "inactive" && rec.stop(), done,
+    snapshot: () => new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" }), // bisherige Aufnahme (für Live-Text)
+    spoke: () => spoke, silentMs: () => performance.now() - silentSince,
+  };
 }
 
-async function transcribe(blob) {
+// tailSilent: Die Aufnahme endet in einer Pause. Dann erfindet Whisper gern „Vielen Dank.“ – der Server streicht das am Ende.
+async function transcribe(blob, { tailSilent = false } = {}) {
   if (blob.size < 1500) return "";
-  const res = await api("POST", "stt", blob, { headers: { "Content-Type": blob.type } });
+  const headers = { "Content-Type": blob.type };
+  if (tailSilent) headers["X-Tail-Silent"] = "1";
+  const res = await api("POST", "stt", blob, { headers });
   return (res.text || "").trim();
 }
 
@@ -1125,16 +1133,35 @@ async function toggleDictation() {
   if (dictation) { dictation.stop(); return; }
   const problem = micProblem();
   if (problem) return showMicProblem(problem);
+  let timer = null, inflight = Promise.resolve();
   try {
-    dictation = await record();
+    dictation = await record({ onLevel: () => {} });
     els.mic.classList.add("recording");
-    const blob = await dictation.done;
+    const rec = dictation;
+    const base = els.input.value, sep = base ? " " : "";
+    const show = (text) => { els.input.value = base + sep + text; autosize(); };
+    // Live-Text: alle paar Sekunden die bisherige Aufnahme erkennen und anzeigen (am Ende ersetzt die endgültige Erkennung alles)
+    let busy = false;
+    timer = setInterval(() => {
+      if (busy || !rec.spoke()) return;
+      busy = true;
+      inflight = transcribe(rec.snapshot(), { tailSilent: rec.silentMs() > 700 })
+        .then((text) => { if (dictation === rec && text) show(text); })
+        .catch(() => {}).finally(() => { busy = false; });
+    }, 2500);
+    const blob = await rec.done;
+    clearInterval(timer); timer = null;
+    const spoke = rec.spoke(), tailSilent = rec.silentMs() > 700;
     dictation = null; els.mic.classList.remove("recording");
     els.mic.disabled = true;
-    const text = await transcribe(blob);
-    if (text) { els.input.value = (els.input.value ? els.input.value + " " : "") + text; autosize(); els.input.focus(); }
+    await inflight;
+    if (!spoke) { show(""); els.input.value = base; autosize(); return; } // nur Stille aufgenommen: nichts erkennen
+    const text = await transcribe(blob, { tailSilent });
+    show(text);
+    if (text) els.input.focus(); else els.input.value = base;
+    autosize();
   } catch (x) { toast(x.message || String(x)); dictation = null; els.mic.classList.remove("recording"); }
-  finally { els.mic.disabled = false; }
+  finally { if (timer) clearInterval(timer); els.mic.disabled = false; }
 }
 
 async function startVoiceMode() {
@@ -1154,7 +1181,7 @@ async function startVoiceMode() {
       const blob = await rec.done; rec = null;
       if (!active) break;
       orb.className = "duo thinking"; orb.style.setProperty("--lvl", 0); status.textContent = t("thinking");
-      const text = await transcribe(blob);
+      const text = await transcribe(blob, { tailSilent: true });
       if (!text) continue;
       status.textContent = `„${text}“`;
       const answer = await send(text, { voice: true });

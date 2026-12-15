@@ -638,6 +638,12 @@ struct FamilyAICoreTests {
         func msg(_ i: Int, _ role: String, _ n: Int, _ att: [Attachment] = []) -> Message {
             Message(id: "m\(i)", chatId: "c", role: role, content: String(repeating: "x", count: n), attachments: att, meta: MessageMeta(), createdAt: Double(i))
         }
+        // Whisper-Erfindungen bei Stille/Pausen
+        check(FamilyServer.cleanTranscript("Vielen Dank.", tailSilent: false) == "", "lone hallucination is dropped")
+        check(FamilyServer.cleanTranscript("Das ist mein Satz. Vielen Dank.", tailSilent: false) == "Das ist mein Satz. Vielen Dank.", "real thanks kept without tail silence")
+        check(FamilyServer.cleanTranscript("Das ist mein Satz. Vielen Dank.", tailSilent: true) == "Das ist mein Satz.", "trailing hallucination cut after a pause")
+        check(FamilyServer.cleanTranscript("Erster Satz. Zweiter Satz! Vielen Dank. Danke.", tailSilent: true) == "Erster Satz. Zweiter Satz!", "several trailing hallucinations cut")
+        check(FamilyServer.cleanTranscript("Ich sage vielen Dank an Oma.", tailSilent: true) == "Ich sage vielen Dank an Oma.", "normal text stays")
         // Lernmodus kürzt viel später, aber nie über 40 % des Kontextfensters
         check(ChatCompaction.trigger(learning: false, contextLength: 1_000_000) == 50_000, "normal chats compact at 50k")
         check(ChatCompaction.trigger(learning: true, contextLength: 1_000_000) == 400_000, "learning chats compact late")

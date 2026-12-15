@@ -419,10 +419,39 @@ public final class FamilyServer: Sendable {
             let mime = request.headers[.contentType] ?? "audio/webm"
             let settings = try await store.settings()
             let (audio, format) = AudioConvert.prepare(data: data, mime: mime)
-            let text = try await router.transcribe(key: key, model: settings.sttModel, audio: audio, format: format,
-                                                   language: settings.language)
+            let raw = try await router.transcribe(key: key, model: settings.sttModel, audio: audio, format: format,
+                                                  language: settings.language)
+            let text = Self.cleanTranscript(raw, tailSilent: request.headers[HTTPField.Name("X-Tail-Silent")!] == "1")
             return HTTP.json(["text": text])
         }
+    }
+
+    /// Whisper erfindet bei Stille und Pausen Sätze („Vielen Dank.“, „Untertitel …“). Solche Sätze, die allein den Text bilden,
+    /// werden immer gestrichen; am Ende nur, wenn die Aufnahme in einer Pause endet (`tailSilent`), damit ein echtes
+    /// „Vielen Dank“ am Satzende erhalten bleibt, wenn man danach nicht schweigt.
+    static let hallucinations: Set<String> = [
+        "vielen dank", "vielen dank fürs zuschauen", "vielen dank für ihre aufmerksamkeit", "vielen dank für die aufmerksamkeit",
+        "vielen dank für's zuschauen", "danke fürs zuschauen", "danke für's zuschauen", "danke schön", "danke", "tschüss", "tschüss und bis zum nächsten mal",
+        "bis zum nächsten mal", "bis zum nächsten video", "untertitel der amara.org-community", "untertitel im auftrag des zdf für funk, 2017",
+        "untertitelung des zdf, 2020", "untertitel von stephanie geiges", "thank you", "thanks for watching", "thank you for watching",
+    ]
+    static func cleanTranscript(_ text: String, tailSilent: Bool) -> String {
+        func norm(_ s: String) -> String {
+            s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?,…\n\"“„"))
+        }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hallucinations.contains(norm(t)) { return "" }
+        guard tailSilent else { return t }
+        // letzte Sätze streichen, solange sie eine bekannte Erfindung sind
+        var sentences = t.split(omittingEmptySubsequences: true, whereSeparator: { ".!?".contains($0) }).map { String($0) }
+        var cut = false
+        while let last = sentences.last, hallucinations.contains(norm(last)) { sentences.removeLast(); cut = true }
+        guard cut else { return t }
+        // Ursprünglichen Text bis zum Ende des letzten behaltenen Satzes zurückgeben (mit seiner Zeichensetzung)
+        guard let keepLast = sentences.last, let r = t.range(of: keepLast, options: .backwards) else { return "" }
+        var end = r.upperBound
+        while end < t.endIndex, ".!?".contains(t[end]) { end = t.index(after: end) }
+        return String(t[..<end]).trimmingCharacters(in: .whitespaces)
     }
 
     /// Strips Markdown so TTS does not read symbols aloud.
