@@ -416,6 +416,10 @@ public final class ChatEngine: Sendable {
             var fullSystem = system
             if let summary = comp.summary {
                 fullSystem += "\n\nNOTIZEN ZUM FRÜHEREN CHATVERLAUF: Die älteren Nachrichten dieses Chats sind aus Platzgründen nicht mehr einzeln enthalten (die Person sieht sie weiterhin). Verlass dich auf diese Notizen, erfinde nichts dazu und frag kurz nach, wenn ein Detail fehlt. Hochgeladene Dateien und Bilder kannst du mit read_document bzw. view_image über die file_id wieder ansehen.\n\n\(summary)"
+                let index = ChatCompaction.fileIndex(comp.summarized)
+                if !index.isEmpty {
+                    fullSystem += "\n\nDATEIVERZEICHNIS der zusammengefassten Nachrichten (vom Programm erzeugt, die file_ids sind genau; file_ids im Text der Notizen können fehlerhaft sein, nur dieses Verzeichnis gilt; bei gleichem Namen steht die neueste Datei). Wenn die Person eine Seite oder ein Foto aus dem früheren Verlauf meint, sieh sie dir mit view_image an, statt sie neu zu verlangen oder zu raten:\n\(index)"
+                }
             }
             var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language)
             let toolDefs = tools(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice, modelSupportsTools: supportsTools)

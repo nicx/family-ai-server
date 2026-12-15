@@ -75,7 +75,7 @@ enum ChatCompaction {
     ## Lernstand
     Bei Lern- und Hausaufgabenchats: was die Person selbst versucht hat, welche Fehler und Missverständnisse sichtbar wurden, was schon erklärt wurde, welche Tipps schon gegeben wurden und welche Lösung noch NICHT verraten wurde.
     ## Dateien
-    Jede Datei und jedes Bild mit Name, file_id und Zweck (bei mehreren Fassungen welche die aktuelle ist).
+    Jede Datei und jedes Bild mit Name und Zweck bzw. Inhalt, soweit im Gespräch genannt (zum Beispiel welche Buch- oder Heftseite ein Foto zeigt; bei mehreren Fassungen welche die aktuelle ist). Schreibe KEINE file_ids ab: Das Programm hängt die genauen file_ids selbst an, von dir abgeschriebene wären oft fehlerhaft.
     ## Code und Befehle
     Aktuelle Fassungen von Code, Befehlen, Pfaden und Fehlermeldungen WÖRTLICH in Codeblöcken.
     ## Wünsche und Vorgaben
@@ -104,6 +104,25 @@ enum ChatCompaction {
         var live: [Message]           // Nachrichten, die wörtlich mitgehen
         var cost: Double = 0
         var created = false
+        var summarized: [Message] = [] // Nachrichten, die nur noch in den Notizen stehen
+    }
+
+    /// Von Programm erzeugtes Dateiverzeichnis der zusammengefassten Nachrichten – mit den genauen file_ids (nie von der KI abgeschrieben).
+    /// Bei gleichem Namen (mehrfach hochgeladen) gilt die neueste Datei.
+    static func fileIndex(_ msgs: [Message]) -> String {
+        var order: [String] = []
+        var latest: [String: (id: String, kind: String)] = [:]
+        for m in msgs {
+            for a in m.attachments where a.kind == "image" || a.kind == "document" || a.kind == "document-out" {
+                if latest[a.name] == nil { order.append(a.name) }
+                latest[a.name] = (a.fileId, a.kind)
+            }
+        }
+        return order.map { n in
+            let e = latest[n]!
+            let tool = e.kind == "image" ? "view_image" : "read_document"
+            return "- \(n) → file_id \(e.id) (\(tool))"
+        }.joined(separator: "\n")
     }
 
     /// Liefert die zu verwendende Zusammenfassung und die wörtlich mitgehenden Nachrichten.
@@ -116,7 +135,7 @@ enum ChatCompaction {
         }
         var live = history
         if let e = existing, let idx = history.firstIndex(where: { $0.id == e.uptoMessageId }) { live = Array(history[(idx + 1)...]) }
-        var result = Result(summary: existing?.summary, live: live)
+        var result = Result(summary: existing?.summary, live: live, summarized: Array(history[..<(history.count - live.count)]))
 
         guard let cut = split(live: live, summaryTokens: (existing?.summary.count ?? 0) / 3),
               !backoff.blocked(chat.id, count: history.count) else { return result }
@@ -140,6 +159,7 @@ enum ChatCompaction {
             try await store.saveChatSummary(chatId: chat.id, uptoMessageId: head[head.count - 1].id, summary: text, model: model)
             result.summary = text
             result.live = Array(live[cut...])
+            result.summarized = Array(history[..<(history.count - result.live.count)])
             result.cost = r.cost ?? 0
             result.created = true
         } catch {

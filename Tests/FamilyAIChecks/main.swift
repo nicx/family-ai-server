@@ -628,6 +628,11 @@ struct FamilyAICoreTests {
         func msg(_ i: Int, _ role: String, _ n: Int, _ att: [Attachment] = []) -> Message {
             Message(id: "m\(i)", chatId: "c", role: role, content: String(repeating: "x", count: n), attachments: att, meta: MessageMeta(), createdAt: Double(i))
         }
+        // Dateiverzeichnis: genaue ids, bei gleichem Namen die neueste, Reihenfolge des ersten Auftretens
+        let idx = ChatCompaction.fileIndex([
+            msg(0, "user", 5, [Attachment(fileId: "id-a1", name: "IMG_1.jpeg", mime: "image/jpeg", kind: "image"), Attachment(fileId: "id-b", name: "IMG_2.jpeg", mime: "image/jpeg", kind: "image")]),
+            msg(1, "user", 5, [Attachment(fileId: "id-a2", name: "IMG_1.jpeg", mime: "image/jpeg", kind: "image"), Attachment(fileId: "id-d", name: "Zettel.pdf", mime: "application/pdf", kind: "document")])])
+        check(idx == "- IMG_1.jpeg → file_id id-a2 (view_image)\n- IMG_2.jpeg → file_id id-b (view_image)\n- Zettel.pdf → file_id id-d (read_document)", "file index keeps exact ids, newest per name")
         // kurzer Chat: nie zusammenfassen
         let short = (0..<20).map { msg($0, $0 % 2 == 0 ? "user" : "assistant", 300) }
         check(ChatCompaction.split(live: short, summaryTokens: 0) == nil, "kurzer Chat bleibt unverändert")
