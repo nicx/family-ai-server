@@ -853,7 +853,7 @@ async function ensureChat() {
 async function send(text, { voice = false } = {}) {
   text = (text || "").trim();
   if (!text && !S.pending.length) return null;
-  if (S.pending.some((p) => p.uploading)) { toast("…"); return null; }
+  if (S.pending.some((p) => p.uploading)) { toast(t("stillUploading")); return null; }
   const attachments = S.pending.map((p) => p.id);
   els.input.value = ""; autosize();
   S.pending = []; renderPending();
@@ -961,10 +961,21 @@ async function stream(path, body, { voice = false } = {}) {
 }
 
 // ---------- files ----------
+const MAX_FILES = 50; // pro Nachricht, wie am Server
+function takeFiles(files) {
+  const room = Math.max(0, MAX_FILES - S.pending.length);
+  if (files.length > room) toast(t("tooManyFiles").replace("{n}", MAX_FILES));
+  return files.slice(0, room);
+}
+// bis zu 3 Dateien gleichzeitig hochladen (schneller bei vielen Fotos), Reihenfolge der Chips bleibt
+async function uploadAll(files) {
+  const queue = [...files];
+  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => { while (queue.length) await uploadFile(queue.shift()); }));
+}
 async function onFiles() {
-  const files = [...els.fileInput.files];
+  const files = takeFiles([...els.fileInput.files]);
   els.fileInput.value = "";
-  for (const file of files) await uploadFile(file);
+  await uploadAll(files);
 }
 
 async function uploadFile(file, { library = false } = {}) {
@@ -992,12 +1003,12 @@ function renderPending() {
 document.addEventListener("paste", (e) => {
   if (!els.input || document.activeElement !== els.input) return;
   const files = [...(e.clipboardData?.files || [])];
-  if (files.length) { e.preventDefault(); files.forEach((f) => uploadFile(f)); }
+  if (files.length) { e.preventDefault(); uploadAll(takeFiles(files)); }
 });
 document.addEventListener("dragover", (e) => { if (els.input) e.preventDefault(); });
 document.addEventListener("drop", (e) => {
   if (!els.input || S.readOnly) return;
-  e.preventDefault(); [...(e.dataTransfer?.files || [])].forEach((f) => uploadFile(f));
+  e.preventDefault(); uploadAll(takeFiles([...(e.dataTransfer?.files || [])]));
 });
 
 // ---------- voice ----------

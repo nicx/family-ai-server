@@ -30,6 +30,7 @@ public struct ServerConfig: Sendable {
 
 /// The Family AI Server server: JSON API, streaming chat, runner endpoints and the web app.
 public final class FamilyServer: Sendable {
+    static let maxAttachmentsPerMessage = 50
     public let config: ServerConfig
     public let store: Store
     let router: OpenRouter
@@ -526,9 +527,15 @@ public final class FamilyServer: Sendable {
             let o = try await HTTP.object(request)
             let content = ((o["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let fileIds = (o["attachments"] as? [String]) ?? []
+            // Nie stillschweigend Dateien weglassen (früher: nur die ersten 10 kamen an, der Rest ging verloren)
+            guard fileIds.count <= Self.maxAttachmentsPerMessage else {
+                throw APIError.bad("Höchstens \(Self.maxAttachmentsPerMessage) Dateien pro Nachricht. Bitte in mehreren Nachrichten senden.")
+            }
             var atts: [Attachment] = []
-            for id in fileIds.prefix(10) {
-                guard let f = try await store.file(id: id), f.userId == s.user.id else { continue }
+            for id in fileIds {
+                guard let f = try await store.file(id: id), f.userId == s.user.id else {
+                    throw APIError.bad("Eine Datei wurde nicht gefunden. Bitte noch einmal hochladen.")
+                }
                 atts.append(Attachment(fileId: f.id, name: f.name, mime: f.mime, kind: f.kind))
             }
             guard !content.isEmpty || !atts.isEmpty else { throw APIError.bad("Leere Nachricht") }
