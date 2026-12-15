@@ -99,6 +99,16 @@ struct FamilyAICoreTests {
         profile.parentalView = true
         let u = try await store.createUser(username: "Kind", displayName: "Kind", role: .child, passwordHash: "h", profile: profile)
         XCTAssertEqual(try await store.userWithHash(username: "kind")?.0.id, u.id, "usernames are case-insensitive")
+        // Lernmaterial: Abschriften der Fotos stehen im Systemtext, mehrfach geschickte Fotos zählen einmal, Fehlendes wird gemeldet
+        let f1 = try await store.saveFile(userId: u.id, name: "IMG_1.jpeg", mime: "image/jpeg", kind: "image", data: Data([1]), text: "Titel: Buch S. 35 – Hieroglyphen\nSchreiber")
+        let f1b = try await store.saveFile(userId: u.id, name: "IMG_1.jpeg", mime: "image/jpeg", kind: "image", data: Data([2]))
+        let f2 = try await store.saveFile(userId: u.id, name: "IMG_2.jpeg", mime: "image/jpeg", kind: "image", data: Data([3]))
+        func att(_ f: Store.FileRecord) -> Attachment { Attachment(fileId: f.id, name: f.name, mime: f.mime, kind: "image") }
+        func m(_ i: Int, _ a: [Attachment]) -> Message { Message(id: "q\(i)", chatId: "c", role: "user", content: "x", attachments: a, meta: MessageMeta(), createdAt: Double(i)) }
+        let mat = await ImageTranscripts.section(store: store, history: [m(0, [att(f1), att(f2)]), m(1, [att(f1b)])])
+        check(mat.contains("### IMG_1.jpeg (file_id \(f1.id))") && mat.contains("Hieroglyphen"), "older transcript is used when the re-sent photo has none yet")
+        check(mat.contains("NOCH NICHT ABGESCHRIEBEN") && mat.contains("IMG_2.jpeg"), "photos without transcript are reported as pending")
+        XCTAssertEqual(ImageTranscripts.groups([m(0, [att(f1), att(f2)]), m(1, [att(f1b)])]).map(\.name), ["IMG_1.jpeg", "IMG_2.jpeg"], "same file name is grouped")
         let chat = try await store.createChat(userId: u.id, title: "T", model: "m", mode: "chat", deviceId: nil)
         try await store.addMessage(Message(id: newID(), chatId: chat.id, role: "user", content: "Hallo Welt",
                                            attachments: [], meta: MessageMeta(), createdAt: now()))

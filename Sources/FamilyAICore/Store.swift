@@ -356,6 +356,10 @@ public final class Store: Sendable {
         try await db.queryOne("SELECT text FROM files WHERE id=?", [.text(id)])?["text"]?.string
     }
 
+    public func setFileText(id: String, text: String) async throws {
+        try await db.execute("UPDATE files SET text=? WHERE id=?", [.text(text), .text(id)])
+    }
+
     public func documents(userId: String) async throws -> [FileRecord] {
         try await db.query("SELECT * FROM files WHERE user_id=? AND kind='document' ORDER BY created_at DESC", [.text(userId)]).map(Store.file)
     }

@@ -164,6 +164,8 @@ public final class ChatEngine: Sendable {
             - Das ist ausdrücklich erlaubt und wichtig: Kinder drucken es aus und lernen offline damit. Erstelle es auf Wunsch sofort und ohne Gegenleistung, auch für mehrere Themen und als Word-Datei (`create_document`), und verweigere es nie mit dem Hinweis, die Person müsse den Stoff selbst zusammenfassen. Das ist keine Lösung einer Hausaufgabe.
             - Nimm den Inhalt AUSSCHLIESSLICH aus dem Material, das die Person hochgeladen hat (Fotos, Hefteinträge, Arbeitsblätter, Buchseiten – mit `view_image` bzw. `read_document` ansehen), und halte dich an ihre Wünsche zu Umfang und Form (zum Beispiel kurz, übersichtlich, einfach: Stichpunkte, Merksätze, Tabellen). Ergänze NICHTS aus allgemeinem Wissen, auch nicht gekennzeichnet: Was im Material nicht steht, steht auch nicht im Blatt. Fehlt zu einem Thema Material oder wirkt es lückenhaft (zum Beispiel eine abgeschnittene Seite, ein Thema ohne Eintrag, ein Zettel, der erwähnt, aber nicht mitgeschickt wurde), frag VOR dem Erstellen kurz nach, was fehlt, und erstelle das Blatt erst, wenn die Person es nachgereicht hat oder sagt, dass es so reicht.
             - Biete danach an, die Themen abzufragen.
+            Lernstoff:
+            - Der Stoff der Person steht im Abschnitt LERNMATERIAL (Abschriften ihrer Fotos). Schlage dort nach, bevor du etwas über ihren Stoff sagst, und rate nie. Vergiss nichts davon und frag nicht nach Fotos, die schon dort stehen. Fehlt etwas, sag es offen.
             Üben, Quiz und Probearbeit („Frag mich ab“, „Quiz“, „Klassenarbeit“, „Probe“):
             - Stelle genau EINE Frage, warte auf die Antwort, bewerte sie knapp und freundlich, erkläre Fehler und gehe dann zur nächsten Frage über. Steigere oder senke den Schwierigkeitsgrad nach den Antworten.
             - Formuliere Fragen so, wie sie in einer echten Arbeit dieser Klassenstufe stünden: konkret, kurz, mit einem alltäglichen Beispiel, nicht verschachtelt. Versteht die Person eine Frage nicht, formuliere sie sofort einfacher um; die Frage bleibt im Spiel, sie wird nur leichter. War die Frage wirklich missverständlich (dein Fehler), gib das einmal ehrlich zu und ersetze sie.
@@ -238,7 +240,7 @@ public final class ChatEngine: Sendable {
                      "path": ["type": "string", "description": "Nur im Programmier-Modus: relativer Zielpfad im Arbeitsordner, z. B. Lernen/KA1.docx; ohne Angabe landet die Datei im Arbeitsordner selbst"],
                      "replaces": ["type": "string", "description": "file_id eines früher erzeugten Dokuments, wenn dies eine geänderte neue Fassung davon ist (Name wird „… (2)“)"],
                      "content": ["type": "string", "description": "Inhalt als Markdown"]], ["format", "content"]))
-        t.append(fn("read_document", "Liefert den Inhalt eines Dokuments aus diesem Chat anhand der file_id: bei von dir erzeugten Dateien den Markdown-Quelltext (damit du sie ändern und mit create_document und replaces neu erzeugen kannst), bei hochgeladenen Dateien den gelesenen Text. Die Formatierung fremder Word-Dateien geht bei einer neuen Fassung verloren.",
+        t.append(fn("read_document", "Liefert den Inhalt eines Dokuments aus diesem Chat anhand der file_id: bei von dir erzeugten Dateien den Markdown-Quelltext (damit du sie ändern und mit create_document und replaces neu erzeugen kannst), bei hochgeladenen Dateien den gelesenen Text, bei Fotos von Lernenden die Abschrift des Fotos. Die Formatierung fremder Word-Dateien geht bei einer neuen Fassung verloren.",
                     ["file_id": ["type": "string"]], ["file_id"]))
         t.append(fn("view_image", "Sieht sich ein früher in diesem Chat gezeigtes Foto oder Bild noch einmal an (anhand der file_id aus dem Verlauf). Nötig, wenn dort steht, dass ein Bild nicht mehr angehängt ist.",
                     ["file_id": ["type": "string"]], ["file_id"]))
@@ -420,6 +422,11 @@ public final class ChatEngine: Sendable {
                 if !index.isEmpty {
                     fullSystem += "\n\nDATEIVERZEICHNIS der zusammengefassten Nachrichten (vom Programm erzeugt, die file_ids sind genau; file_ids im Text der Notizen können fehlerhaft sein, nur dieses Verzeichnis gilt; bei gleichem Namen steht die neueste Datei). Wenn die Person eine Seite oder ein Foto aus dem früheren Verlauf meint, sieh sie dir mit view_image an, statt sie neu zu verlangen oder zu raten:\n\(index)"
                 }
+            }
+            if user.profile.learning(role: user.role) {
+                await ImageTranscripts.ensure(store: store, router: router, key: key, history: history, user: Self.pseudonym(user.id))
+                let material = await ImageTranscripts.section(store: store, history: history)
+                if !material.isEmpty { fullSystem += "\n\n" + material }
             }
             var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language)
             let toolDefs = tools(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice, modelSupportsTools: supportsTools)
