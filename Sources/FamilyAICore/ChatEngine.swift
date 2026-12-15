@@ -320,18 +320,41 @@ public final class ChatEngine: Sendable {
         return (data, mime)
     }
 
-    func buildMessages(system: String, history: [Message], language: String = "de") async -> [[String: Any]] {
+    func buildMessages(system: String, history: [Message], language: String = "de",
+                       allHistory: [Message]? = nil, visualNames: Set<String> = []) async -> [[String: Any]] {
         var out: [[String: Any]] = [["role": "system", "content": system]]
         // Die neuesten Fotos gehen vollständig mit (verkleinert, aus dem Prompt-Cache billig); erst darüber hinaus nur noch
         // als Hinweis. Eine knappe Grenze ist teurer: Das Modell lädt fehlende Fotos bei jeder Antwort per view_image nach.
+        // Im Lernmodus (`visualNames`, laut Abschrift „Bildwichtig“) haben Fotos mit Skizzen, Mindmaps usw. Vorrang vor dem Alter,
+        // auch wenn sie nur noch im zusammengefassten Teil stehen; ein mehrfach geschicktes Foto zählt einmal (das neueste).
+        let source = allHistory ?? history
+        var newestByName: [String: Attachment] = [:]
+        var order: [String] = []
+        for a in source.flatMap(\.attachments) where a.kind == "image" {
+            if newestByName[a.name] == nil { order.append(a.name) }
+            newestByName[a.name] = a
+        }
+        let liveIds = Set(history.flatMap(\.attachments).map(\.fileId))
+        let usable = order.filter { visualNames.contains($0) || liveIds.contains(newestByName[$0]?.fileId ?? "") }   // ohne Bildwichtig nur, was noch im wörtlichen Verlauf steht
+        let ranked = usable.reversed().filter { visualNames.contains($0) } + usable.reversed().filter { !visualNames.contains($0) }
         var fullImages: [String: (Data, String)] = [:]
         var imageBytes = 0
-        for a in history.flatMap(\.attachments).filter({ $0.kind == "image" }).suffix(Self.maxImagesInContext).reversed() {
-            guard let data = try? Data(contentsOf: store.filePath(id: a.fileId)) else { continue }
+        var picked: [Attachment] = []
+        for n in ranked {
+            guard picked.count < Self.maxImagesInContext, let a = newestByName[n],
+                  let data = try? Data(contentsOf: store.filePath(id: a.fileId)) else { continue }
             let small = Self.shrunkImage(data, mime: a.mime)
-            if !fullImages.isEmpty, imageBytes + small.0.count > Self.maxImageBytesInContext { break }
+            if !fullImages.isEmpty, imageBytes + small.0.count > Self.maxImageBytesInContext { continue }
             imageBytes += small.0.count
             fullImages[a.fileId] = small
+            picked.append(a)
+        }
+        // Bildwichtige Fotos aus dem zusammengefassten Teil: als eigene Nutzernachricht vorne (der Verlauf davor ist ja weg)
+        let fromHead = picked.filter { !liveIds.contains($0.fileId) }
+        if !fromHead.isEmpty {
+            var parts: [[String: Any]] = [["type": "text", "text": "[Aus dem früheren Verlauf, bildwichtige Seiten des Materials der Person (Skizzen, Mindmaps, Zeitstrahl …), zur Ansicht angehängt: \(fromHead.map(\.name).joined(separator: ", ")). Ihre Abschrift steht im LERNMATERIAL.]"]]
+            for a in fromHead { if let (b, mime) = fullImages[a.fileId] { parts.append(["type": "image_url", "image_url": ["url": "data:\(mime);base64,\(b.base64EncodedString())"]]) } }
+            out.append(["role": "user", "content": parts])
         }
         for m in history {
             if m.role == "assistant" {
@@ -428,7 +451,10 @@ public final class ChatEngine: Sendable {
                 let material = await ImageTranscripts.section(store: store, history: history)
                 if !material.isEmpty { fullSystem += "\n\n" + material }
             }
-            var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language)
+            var visual = Set<String>()
+            if user.profile.learning(role: user.role) { visual = await ImageTranscripts.visualNames(store: store, history: history) }
+            var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language,
+                                               allHistory: history, visualNames: visual)
             let toolDefs = tools(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice, modelSupportsTools: supportsTools)
             let imageOut = info?.outputModalities.contains("image") ?? false
 

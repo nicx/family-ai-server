@@ -5,8 +5,8 @@ import Foundation
 /// JEDER Antwort im Systemtext (LERNMATERIAL), auch wenn die Fotos längst nicht mehr angehängt sind und der Verlauf gekürzt
 /// wurde – so vergisst Lumi den Stoff nicht, und Lernblätter entstehen nur aus dem hochgeladenen Material.
 enum ImageTranscripts {
-    /// Gemessen an einer Buchseite (2026-12-15): Haiku 0,23 Cent, Sonnet 3,85 Cent bei gleichwertiger Abschrift (Sonnet etwas genauer bei abgeschnittenen Wörtern).
-    static let model = "anthropic/claude-haiku-5.5"
+    /// Gemessen an einer Buchseite (2026-12-15): Haiku 0,23 Cent, Sonnet 3,85 Cent; Sonnet ist bei abgeschnittenen Wörtern genauer. Entscheidung des Betreibers: Vollständigkeit vor Preis, also Sonnet.
+    static let model = "anthropic/claude-sonnet-5.5"
     static let maxCharsPerImage = 8_000
     static let maxCharsTotal = 70_000
 
@@ -19,6 +19,8 @@ enum ImageTranscripts {
     Abbildungen und Skizzen mit einem kurzen Satz beschrieben (Bildunterschrift wörtlich). Kein Text darf ausgelassen werden.
     Erfinde nichts dazu, ergänze nichts aus eigenem Wissen und erkläre nichts. Unleserliches schreibst du als „[unleserlich]“, \
     Abgeschnittenes als „[Seite abgeschnitten]“. Schreibe auf Deutsch, wenn der Text deutsch ist, sonst in der Sprache der Vorlage.
+    Letzte Zeile, immer: „Bildwichtig: ja“, wenn Skizzen, Zeichnungen, Diagramme, Mindmaps, Zeitstrahlen, Karten, Farben oder die Anordnung auf der Seite \
+    Inhalt tragen, den ein Text nur unvollständig wiedergibt; sonst „Bildwichtig: nein“.
     """
 
     private final class Gate: @unchecked Sendable {
@@ -50,6 +52,20 @@ enum ImageTranscripts {
             }
         }
         return order.map { ($0, by[$0] ?? []) }
+    }
+
+    /// Namen der Fotos, bei denen das Bild selbst wichtig ist (Skizze, Mindmap, Zeitstrahl …) – laut Abschrift.
+    static func visualNames(store: Store, history: [Message]) async -> Set<String> {
+        var out = Set<String>()
+        for g in groups(history) {
+            for a in g.files.reversed() {
+                if let t = try? await store.fileText(id: a.fileId), !t.isEmpty {
+                    if t.lowercased().contains("bildwichtig: ja") { out.insert(g.name) }
+                    break
+                }
+            }
+        }
+        return out
     }
 
     /// Schreibt ein Foto ab und legt den Text ab. Gibt true zurück, wenn es jetzt eine Abschrift gibt.
