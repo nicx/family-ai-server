@@ -638,6 +638,14 @@ struct FamilyAICoreTests {
         func msg(_ i: Int, _ role: String, _ n: Int, _ att: [Attachment] = []) -> Message {
             Message(id: "m\(i)", chatId: "c", role: role, content: String(repeating: "x", count: n), attachments: att, meta: MessageMeta(), createdAt: Double(i))
         }
+        // Cache-Haltepunkt auf der letzten echten Nachricht (Gedächtnis-Notiz steht dahinter)
+        var cm: [[String: Any]] = [["role": "system", "content": "s"], ["role": "user", "content": "Frage"]]
+        ChatEngine.markCacheBreakpoint(&cm)
+        let blocks = cm[1]["content"] as? [[String: Any]]
+        check(blocks?.first?["text"] as? String == "Frage" && (blocks?.first?["cache_control"] as? [String: Any])?["type"] as? String == "ephemeral", "cache breakpoint set on last message")
+        check(cm[0]["content"] as? String == "s", "system message untouched")
+        let note = ChatEngine.memoryNote([])
+        check(note.contains("Noch nichts gespeichert"), "memory note for empty memory")
         // Whisper-Erfindungen bei Stille/Pausen
         check(FamilyServer.cleanTranscript("Vielen Dank.", tailSilent: false) == "", "lone hallucination is dropped")
         check(FamilyServer.cleanTranscript("Das ist mein Satz. Vielen Dank.", tailSilent: false) == "Das ist mein Satz. Vielen Dank.", "real thanks kept without tail silence")

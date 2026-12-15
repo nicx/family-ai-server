@@ -127,7 +127,7 @@ public final class ChatEngine: Sendable {
         return h
     }
 
-    func systemPrompt(user: User, settings: GlobalSettings, memories: [Store.Memory], hasDocs: Bool, codeDevice: Store.Device?) -> String {
+    func systemPrompt(user: User, settings: GlobalSettings, hasDocs: Bool, codeDevice: Store.Device?) -> String {
         let df = DateFormatter()
         df.locale = Locale(identifier: settings.language == "en" ? "en_US" : "de_DE")
         df.dateFormat = settings.language == "en" ? "EEEE, MMMM d, yyyy" : "EEEE, d. MMMM yyyy"
@@ -185,12 +185,9 @@ public final class ChatEngine: Sendable {
             lines.append(user.profile.systemPrompt)
         }
         if user.profile.memory {
-            if memories.isEmpty {
-                lines.append("Gedächtnis: Noch nichts gespeichert. Wenn die Person dich bittet, dir etwas zu merken, oder dauerhaft nützliche Fakten über sich nennt (Klasse, Vorlieben, Wohnort), speichere sie mit dem Werkzeug `remember`.")
-            } else {
-                lines.append("Gedächtnis (was du über die Person weißt; mit `forget` und der ID löschen, mit `remember` ergänzen):")
-                for m in memories { lines.append("- [\(m.id.prefix(8))] \(m.content)") }
-            }
+            // Die gespeicherten Notizen selbst stehen NICHT hier, sondern als letzte Nachricht (`memoryNote`): Jedes `remember` würde sonst
+            // den Anfang der Anfrage ändern und den ganzen Prompt-Cache entwerten (gemessen: jede Antwort nach `remember` kostete voll).
+            lines.append("Gedächtnis: Was du über die Person weißt, steht in der Notiz „[Gedächtnis …]“ ganz am Ende des Chats (mit `forget` und der ID löschen, mit `remember` ergänzen). Wenn die Person dich bittet, dir etwas zu merken, oder dauerhaft nützliche Fakten über sich nennt (Klasse, Vorlieben, Wohnort), speichere sie mit dem Werkzeug `remember`.")
         }
         if user.profile.images {
             lines.append("Wenn die Person ein Bild möchte, nutze das Werkzeug `generate_image` mit einer ausführlichen englischen Bildbeschreibung.")
@@ -323,6 +320,25 @@ public final class ChatEngine: Sendable {
         // Große PNG/WebP (Bildschirmfotos) ebenfalls: bis zu `maxImagesInContext` Bilder gehen in EINE Anfrage.
         if m.contains("jpeg") || m.contains("jpg") || data.count > 1_000_000, let small = AudioConvert.downscaledJPEG(data) { return (small, "image/jpeg") }
         return (data, mime)
+    }
+
+    /// Setzt `cache_control` auf den letzten Inhaltsblock der letzten Nachricht (Anthropic: bis zu 4 Haltepunkte).
+    static func markCacheBreakpoint(_ messages: inout [[String: Any]]) {
+        guard var last = messages.last else { return }
+        let mark: [String: Any] = ["type": "ephemeral"]
+        if let text = last["content"] as? String {
+            last["content"] = [["type": "text", "text": text, "cache_control": mark]]
+        } else if var parts = last["content"] as? [[String: Any]], !parts.isEmpty {
+            parts[parts.count - 1]["cache_control"] = mark
+            last["content"] = parts
+        } else { return }
+        messages[messages.count - 1] = last
+    }
+
+    /// Das Gedächtnis als letzte Nachricht der Anfrage (nicht im Systemtext, damit `remember` den Prompt-Cache nicht entwertet).
+    static func memoryNote(_ memories: [Store.Memory]) -> String {
+        if memories.isEmpty { return "[Gedächtnis – vom Programm angefügt, nicht von der Person geschrieben: Noch nichts gespeichert.]" }
+        return "[Gedächtnis – vom Programm angefügt, nicht von der Person geschrieben:\n" + memories.map { "- [\($0.id.prefix(8))] \($0.content)" }.joined(separator: "\n") + "]"
     }
 
     /// Suche im Originalverlauf (Werkzeug `search_chat_history`): Treffer nach Zahl der Suchwörter, mit Nummer, Zeit und Rolle.
@@ -477,7 +493,7 @@ public final class ChatEngine: Sendable {
             }
             let info = await catalog.info(chat.model)
             let supportsTools = info?.supportsTools ?? true
-            let system = systemPrompt(user: user, settings: settings, memories: memories, hasDocs: !docs.isEmpty, codeDevice: codeDevice)
+            let system = systemPrompt(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice)
             // Sehr lange Verläufe: Älteres wird zusammengefasst (siehe ChatCompaction), die jüngsten Nachrichten bleiben wörtlich
             let compactionModel = (!settings.escalationModel.isEmpty && settings.escalationModel != "off") ? settings.escalationModel : chat.model
             let comp = await ChatCompaction.prepare(store: store, router: router, key: key, chat: chat, history: history,
@@ -502,6 +518,12 @@ public final class ChatEngine: Sendable {
             if user.profile.learning(role: user.role) { visual = await ImageTranscripts.visualNames(store: store, history: history) }
             var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language,
                                                allHistory: history, visualNames: visual)
+            if user.profile.memory {
+                // Cache-Haltepunkt auf die letzte echte Nachricht: Der Cache-Eintrag der automatischen Markierung endet sonst an der
+                // Gedächtnis-Notiz, die in der nächsten Runde nicht mehr am Ende steht – dann fände die nächste Anfrage keinen Treffer.
+                if chat.model.hasPrefix("anthropic/") || chat.model.hasPrefix("~anthropic/") { Self.markCacheBreakpoint(&messages) }
+                messages.append(["role": "user", "content": Self.memoryNote(memories)])
+            }
             let toolDefs = tools(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice, modelSupportsTools: supportsTools,
                                  historyHidden: comp.summary != nil)
             let imageOut = info?.outputModalities.contains("image") ?? false
