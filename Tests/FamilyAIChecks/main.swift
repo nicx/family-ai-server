@@ -638,6 +638,18 @@ struct FamilyAICoreTests {
         func msg(_ i: Int, _ role: String, _ n: Int, _ att: [Attachment] = []) -> Message {
             Message(id: "m\(i)", chatId: "c", role: role, content: String(repeating: "x", count: n), attachments: att, meta: MessageMeta(), createdAt: Double(i))
         }
+        // Lernmodus kürzt viel später, aber nie über 40 % des Kontextfensters
+        check(ChatCompaction.trigger(learning: false, contextLength: 1_000_000) == 50_000, "normal chats compact at 50k")
+        check(ChatCompaction.trigger(learning: true, contextLength: 1_000_000) == 400_000, "learning chats compact late")
+        check(ChatCompaction.trigger(learning: true, contextLength: 200_000) == 80_000, "learning trigger is capped by the context window")
+        // Verlaufssuche: Treffer mit Nummer, Lesen mit Nachbarn
+        func txt(_ i: Int, _ role: String, _ c: String) -> Message { Message(id: "h\(i)", chatId: "c", role: role, content: c, attachments: [], meta: MessageMeta(), createdAt: 1_700_000_000 + Double(i * 60)) }
+        let hist = [txt(0, "user", "Wir lernen Zeitrechnung"), txt(1, "assistant", "Christlich, jüdisch und islamisch sind die drei Zeitrechnungen."), txt(2, "user", "Was ist ein Pharao?"), txt(3, "assistant", "Der Herrscher Ägyptens."), txt(4, "user", "danke")]
+        let found = ChatEngine.searchHistory(hist, query: "jüdisch Zeitrechnung")
+        check(found.contains("Nr. 2 ·") && found.contains("jüdisch") && found.contains("2 Treffer"), "history search finds messages by keywords")
+        check(ChatEngine.searchHistory(hist, query: "xyzabc").contains("Keine Nachricht"), "history search reports no hits")
+        let around = ChatEngine.searchHistory(hist, query: "", nr: 3)
+        check(around.contains("Nr. 1 ·") && around.contains("Nr. 5 ·") && around.contains("Herrscher"), "message_nr returns neighbours")
         // Dateiverzeichnis: genaue ids, bei gleichem Namen die neueste, Reihenfolge des ersten Auftretens
         let idx = ChatCompaction.fileIndex([
             msg(0, "user", 5, [Attachment(fileId: "id-a1", name: "IMG_1.jpeg", mime: "image/jpeg", kind: "image"), Attachment(fileId: "id-b", name: "IMG_2.jpeg", mime: "image/jpeg", kind: "image")]),

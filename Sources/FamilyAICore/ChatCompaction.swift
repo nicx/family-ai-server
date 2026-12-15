@@ -12,6 +12,14 @@ import Foundation
 enum ChatCompaction {
     /// Ab so vielen geschätzten Tokens im Verlauf wird zusammengefasst.
     static let triggerTokens = 50_000
+    /// Im Lernmodus wird viel später gekürzt: Der Verlauf (was geübt wurde, Antworten, Vereinbarungen) soll wörtlich bleiben.
+    /// Höchstens dieser Wert und höchstens 40 % des Kontextfensters des Modells (die Schätzung ist großzügig, Fotos zählen je 2000).
+    static let learningTriggerTokens = 400_000
+    static func trigger(learning: Bool, contextLength: Int?) -> Int {
+        guard learning else { return triggerTokens }
+        let cap = (contextLength ?? 128_000) * 4 / 10
+        return max(triggerTokens, min(learningTriggerTokens, cap))
+    }
     /// Mindestens so viel jüngster Verlauf bleibt wörtlich.
     static let keepRecentTokens = 15_000
     static let minRecentMessages = 12
@@ -27,9 +35,9 @@ enum ChatCompaction {
 
     /// Index, ab dem der Verlauf wörtlich bleibt; alles davor wird zusammengefasst. nil = nicht zusammenfassen.
     /// `live` sind die Nachrichten nach einer evtl. schon vorhandenen Zusammenfassung, `summaryTokens` deren Größe.
-    static func split(live: [Message], summaryTokens: Int) -> Int? {
+    static func split(live: [Message], summaryTokens: Int, trigger: Int = triggerTokens) -> Int? {
         let sizes = live.map(tokens)
-        guard sizes.reduce(0, +) + summaryTokens > triggerTokens else { return nil }
+        guard sizes.reduce(0, +) + summaryTokens > trigger else { return nil }
         // von hinten so viele Nachrichten behalten, bis genug jüngster Verlauf zusammen ist
         var acc = 0, i = live.count
         while i > 0 && (acc < keepRecentTokens || live.count - i < minRecentMessages) { i -= 1; acc += sizes[i] }
@@ -127,7 +135,7 @@ enum ChatCompaction {
 
     /// Liefert die zu verwendende Zusammenfassung und die wörtlich mitgehenden Nachrichten.
     static func prepare(store: Store, router: OpenRouter, key: String, chat: Chat, history: [Message], model: String, userPseudonym: String,
-                        emit: @escaping @Sendable (ChatEvent) async -> Void) async -> Result {
+                        trigger: Int = triggerTokens, emit: @escaping @Sendable (ChatEvent) async -> Void) async -> Result {
         var existing: (summary: String, uptoMessageId: String)?
         if let e = try? await store.chatSummary(chatId: chat.id) {
             if history.contains(where: { $0.id == e.uptoMessageId }) { existing = e }
@@ -137,7 +145,7 @@ enum ChatCompaction {
         if let e = existing, let idx = history.firstIndex(where: { $0.id == e.uptoMessageId }) { live = Array(history[(idx + 1)...]) }
         var result = Result(summary: existing?.summary, live: live, summarized: Array(history[..<(history.count - live.count)]))
 
-        guard let cut = split(live: live, summaryTokens: (existing?.summary.count ?? 0) / 3),
+        guard let cut = split(live: live, summaryTokens: (existing?.summary.count ?? 0) / 3, trigger: trigger),
               !backoff.blocked(chat.id, count: history.count) else { return result }
         let head = Array(live[..<cut])
         await emit(.status("Der ältere Verlauf wird zusammengefasst …"))
