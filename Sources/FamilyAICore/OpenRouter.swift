@@ -193,7 +193,9 @@ public final class OpenRouter: Sendable {
                         guard let data = payload.data(using: .utf8),
                               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
                         if let err = obj["error"] as? [String: Any] {
-                            throw OpenRouterError(status: (err["code"] as? Int) ?? 0, message: (err["message"] as? String) ?? "Stream-Fehler")
+                            let rawErr = (try? JSONSerialization.data(withJSONObject: err)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                            throw OpenRouterError(status: (err["code"] as? Int) ?? 0, message: (err["message"] as? String) ?? "Stream-Fehler",
+                                                  detail: Self.requestShape(b) + "\nFehler mitten im Stream: " + String(rawErr.prefix(1500)))
                         }
                         if let p = obj["provider"] as? String, !p.isEmpty { provider = p }
                         if let u = obj["usage"] as? [String: Any] { usage = Self.parseUsage(u) }
