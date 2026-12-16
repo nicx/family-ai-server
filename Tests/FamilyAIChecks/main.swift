@@ -638,14 +638,14 @@ struct FamilyAICoreTests {
         func msg(_ i: Int, _ role: String, _ n: Int, _ att: [Attachment] = []) -> Message {
             Message(id: "m\(i)", chatId: "c", role: role, content: String(repeating: "x", count: n), attachments: att, meta: MessageMeta(), createdAt: Double(i))
         }
-        // Cache-Haltepunkt auf der letzten echten Nachricht (Gedächtnis-Notiz steht dahinter)
-        var cm: [[String: Any]] = [["role": "system", "content": "s"], ["role": "user", "content": "Frage"]]
-        ChatEngine.markCacheBreakpoint(&cm)
-        let blocks = cm[1]["content"] as? [[String: Any]]
-        check(blocks?.first?["text"] as? String == "Frage" && (blocks?.first?["cache_control"] as? [String: Any])?["type"] as? String == "ephemeral", "cache breakpoint set on last message")
-        check(cm[0]["content"] as? String == "s", "system message untouched")
-        let note = ChatEngine.memoryNote([])
-        check(note.contains("Noch nichts gespeichert"), "memory note for empty memory")
+        // Gedächtnis-Stand bleibt je Chat stehen, solange der Prompt-Cache warm ist
+        let m1 = Store.Memory(id: "1", content: "a", createdAt: 1), m2 = Store.Memory(id: "2", content: "b", createdAt: 2)
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let snap = (memories: [m1], used: t0)
+        check(MemorySnapshots.pick(snapshot: snap, latest: [m1, m2], now: t0.addingTimeInterval(200)).count == 1, "new memory waits while cache is warm")
+        check(MemorySnapshots.pick(snapshot: snap, latest: [m1, m2], now: t0.addingTimeInterval(600)).count == 2, "new memory appears once cache is cold")
+        check(MemorySnapshots.pick(snapshot: snap, latest: [m2], now: t0.addingTimeInterval(10)).map(\.id) == ["2"], "deleted memory disappears immediately")
+        check(MemorySnapshots.pick(snapshot: nil, latest: [m1], now: t0).count == 1, "first request uses the current memory")
         // Whisper-Erfindungen bei Stille/Pausen
         check(FamilyServer.cleanTranscript("Vielen Dank.", tailSilent: false) == "", "lone hallucination is dropped")
         check(FamilyServer.cleanTranscript("Das ist mein Satz. Vielen Dank.", tailSilent: false) == "Das ist mein Satz. Vielen Dank.", "real thanks kept without tail silence")
