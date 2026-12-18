@@ -613,7 +613,7 @@ struct FamilyAICoreTests {
         XCTAssertNil(ChatEngine.binaryKind("main.java"))
         XCTAssertEqual(ChatEngine.mime(for: "plugin.jar"), "application/java-archive")
         XCTAssertEqual(ChatEngine.mime(for: "x.unbekannt"), "application/octet-stream")
-        for tool in ["edit_file", "copy_file", "start_command", "command_output", "stop_command", "read_binary"] {
+        for tool in ["edit_file", "copy_file", "request_access", "start_command", "command_output", "stop_command", "read_binary"] {
             let d = RunnerHub.describe(RunnerHub.Job(id: "1", tool: tool, args: ["path": "a", "command": "gradle build", "id": "p1", "old_text": "x", "new_text": "y", "from": "a", "to": "b"], chatTitle: nil))
             check(!d.title.isEmpty && d.title != "Dateien auflisten", "describe \(tool)")
         }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -31,7 +32,12 @@ var skipDirs = map[string]bool{
 }
 
 // Workspace is the one folder the AI may work in. The file tools never leave it.
-type Workspace struct{ Root string }
+type Workspace struct {
+	Root string
+
+	mu     sync.RWMutex // schützt grants (siehe access.go)
+	grants []grant
+}
 
 func NewWorkspace(path string) (*Workspace, error) {
 	p, err := expandHome(path)
@@ -98,25 +104,10 @@ func evalExisting(p string) (string, error) {
 	}
 }
 
-func (w *Workspace) Resolve(rel string) (string, error) {
-	rel = strings.TrimSpace(rel)
-	var p string
-	if filepath.IsAbs(rel) {
-		p = filepath.Clean(rel)
-	} else {
-		p = filepath.Join(w.Root, rel)
-	}
-	real, err := evalExisting(p)
-	if err != nil {
-		return "", err
-	}
-	if !within(w.Root, real) {
-		return "", errors.New("Pfad liegt außerhalb des Arbeitsordners")
-	}
-	return real, nil
-}
-
 func (w *Workspace) display(p string) string {
+	if !within(w.Root, p) {
+		return p // Freigabe außerhalb: absoluter Pfad
+	}
 	rel, err := filepath.Rel(w.Root, p)
 	if err != nil {
 		return p
@@ -201,11 +192,11 @@ func readFull(f *os.File, buf []byte) (int, error) {
 }
 
 func (w *Workspace) WriteFile(args map[string]string) (string, error) {
-	p, err := w.Resolve(args["path"])
+	p, err := w.ResolveWrite(args["path"])
 	if err != nil {
 		return "", err
 	}
-	if p == w.Root {
+	if w.isRoot(p) {
 		return "", errors.New("Kein Dateiname angegeben")
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -237,7 +228,7 @@ func looksLikeImage(b []byte) bool {
 
 // SaveImage writes a picture sent by the server (base64 in args["data"]) into the workspace.
 func (w *Workspace) SaveImage(args map[string]string) (string, error) {
-	p, err := w.Resolve(args["path"])
+	p, err := w.ResolveWrite(args["path"])
 	if err != nil {
 		return "", err
 	}

@@ -50,15 +50,16 @@ func shutdown() {
 var version = "dev" // set at build time (-ldflags "-X main.version=…")
 
 type Config struct {
-	Server        string `json:"server"`
-	Token         string `json:"token"`
-	Workspace     string `json:"workspace"`
-	AllowWrites   bool   `json:"allowWrites,omitempty"`   // write files without asking (default: ask)
-	ApproveInChat bool   `json:"approveInChat,omitempty"` // ask in the web chat instead of a popup (set here, never by the server)
-	AllowAll      bool   `json:"allowAll,omitempty"`
-	AutoMode      bool   `json:"autoMode,omitempty"` // writing + build commands without asking, deleting and the rest still ask
-	Insecure      bool   `json:"insecure,omitempty"`
-	NoAutoUpdate  bool   `json:"noAutoUpdate,omitempty"` // default: the runner updates itself from the server
+	Server            string `json:"server"`
+	Token             string `json:"token"`
+	Workspace         string `json:"workspace"`
+	AllowWrites       bool   `json:"allowWrites,omitempty"`   // write files without asking (default: ask)
+	ApproveInChat     bool   `json:"approveInChat,omitempty"` // ask in the web chat instead of a popup (set here, never by the server)
+	AllowAll          bool   `json:"allowAll,omitempty"`
+	AutoMode          bool   `json:"autoMode,omitempty"`          // writing + build commands without asking, deleting and the rest still ask
+	AllowExtraFolders bool   `json:"allowExtraFolders,omitempty"` // the AI may ask (request_access) for more folders outside the workspace; every grant is confirmed, lasts until restart
+	Insecure          bool   `json:"insecure,omitempty"`
+	NoAutoUpdate      bool   `json:"noAutoUpdate,omitempty"` // default: the runner updates itself from the server
 }
 
 type Job struct {
@@ -146,6 +147,9 @@ func confirmTerminal(title, text string) bool {
 	a := strings.ToLower(ask("Erlauben? [j/N] "))
 	return a == "j" || a == "ja" || a == "y" || a == "yes"
 }
+
+// confirmFn ist für Tests austauschbar.
+var confirmFn = confirm
 
 func confirm(title, text string) bool {
 	ok, err := confirmDialog(title, text)
@@ -323,6 +327,19 @@ func describe(job Job, ws *Workspace) (string, string) {
 		head += "(Chat: " + job.ChatTitle + ")\n"
 	}
 	switch job.Tool {
+	case "request_access":
+		mode := "nur lesen"
+		if m := strings.ToLower(strings.TrimSpace(a["mode"])); m == "write" || m == "schreiben" || m == "readwrite" {
+			mode = "lesen UND schreiben (Dateien anlegen, ändern, kopieren)"
+		}
+		t := "Die KI möchte auf einen weiteren Ordner zugreifen, der nicht ihr Arbeitsordner ist:\n\n" + a["path"] + "\n\nZugriff: " + mode
+		if r := strings.TrimSpace(a["reason"]); r != "" {
+			t += "\nGrund: " + r
+		}
+		if job.ChatTitle != "" {
+			t += "\n(Chat: " + job.ChatTitle + ")"
+		}
+		return "Zugriff auf weiteren Ordner", t + "\n\nDie Freigabe gilt, bis dieser Runner neu startet. Löschen fragt immer einzeln nach."
 	case "run_command":
 		return "Befehl ausführen", head + "\nBefehl:\n" + a["command"]
 	case "write_file":
@@ -378,6 +395,9 @@ func needsConfirmation(tool string, c Config) bool { return needsConfirmationFor
 
 // needsConfirmationFor decides whether the person must approve this job (args are needed for auto mode's command check).
 func needsConfirmationFor(tool string, args map[string]string, c Config) bool {
+	if tool == "request_access" {
+		return true // ein neuer Ordner wird immer bestätigt, auch mit allow-all und im Auto-Modus
+	}
 	if c.AllowAll {
 		return false
 	}
@@ -394,6 +414,21 @@ func needsConfirmationFor(tool string, args map[string]string, c Config) bool {
 }
 
 func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string) {
+	if job.Tool == "request_access" {
+		if !c.AllowExtraFolders {
+			logf("Zugriff auf weiteren Ordner angefragt – in den Einstellungen dieses Runners ausgeschaltet")
+			return false, "Zugriff auf weitere Ordner ist in den Einstellungen dieses Runners ausgeschaltet. Die Person muss „Weitere Ordner erlauben“ am Computer einschalten. Arbeite im Arbeitsordner weiter.", ""
+		}
+		done, err := ws.Covered(job.Args)
+		if err != nil {
+			logf("→ Fehler: %v", err)
+			return false, err.Error(), ""
+		}
+		if done {
+			out, _ := ws.RequestAccess(job.Args)
+			return true, "Schon erreichbar. " + out, ""
+		}
+	}
 	title, text := describe(job, ws)
 	if needsConfirmationFor(job.Tool, job.Args, c) {
 		allowed, viaChat := false, false
@@ -402,7 +437,7 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string
 		}
 		if !viaChat {
 			logf("Anfrage: %s – warte auf Bestätigung", title)
-			allowed = confirm("Family AI: "+title, text)
+			allowed = confirmFn("Family AI: "+title, text)
 		}
 		if !allowed {
 			logf("→ abgelehnt")
@@ -415,7 +450,7 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string
 		"list_files": ws.ListFiles, "read_file": ws.ReadFile,
 		"write_file": ws.WriteFile, "run_command": ws.RunCommand, "save_image": ws.SaveImage, "save_file": ws.SaveFile,
 		"search_files": ws.SearchFiles, "make_dir": ws.MakeDir, "move_file": ws.MoveFile, "delete_file": ws.DeleteFile,
-		"edit_file": ws.EditFile, "copy_file": ws.CopyFile,
+		"edit_file": ws.EditFile, "copy_file": ws.CopyFile, "request_access": ws.RequestAccess,
 		"start_command": ws.StartCommand, "command_output": ws.CommandOutput, "stop_command": ws.StopCommand,
 	}
 	if job.Tool == "read_binary" {
@@ -467,6 +502,7 @@ func main() {
 	token := fs.String("token", os.Getenv("FAMILY_AI_RUNNER_TOKEN"), "Geräteschlüssel (oder Umgebungsvariable FAMILY_AI_RUNNER_TOKEN)")
 	workspace := fs.String("workspace", "", "Arbeitsordner, in dem die KI arbeiten darf")
 	allowWrites := fs.Bool("allow-writes", false, "Dateien im Arbeitsordner ohne Nachfrage schreiben (Standard: nachfragen)")
+	allowExtra := fs.Bool("allow-extra-folders", false, "Die KI darf weitere Ordner außerhalb des Arbeitsordners anfragen (jede Freigabe wird bestätigt, gilt bis zum Neustart)")
 	allowAll := fs.Bool("allow-all", false, "NICHTS nachfragen, auch keine Befehle (nicht empfohlen)")
 	auto := fs.Bool("auto", false, "Automatisch: Schreiben und Build-Befehle (java, gradle, mvn …) ohne Nachfrage; Löschen und alles andere fragt")
 	insecure := fs.Bool("insecure", false, "TLS-Zertifikat nicht prüfen (nur zum Testen)")
@@ -502,6 +538,9 @@ func main() {
 	}
 	if set["auto"] {
 		c.AutoMode = *auto
+	}
+	if set["allow-extra-folders"] {
+		c.AllowExtraFolders = *allowExtra
 	}
 	if set["insecure"] {
 		c.Insecure = *insecure
@@ -541,6 +580,9 @@ func serve(c Config) {
 		logf("Nachfrage vor jedem Befehl. Dateien im Arbeitsordner darf die KI ohne Nachfrage schreiben.")
 	default:
 		logf("Nachfrage vor jedem Befehl und vor dem Schreiben von Dateien.")
+	}
+	if c.AllowExtraFolders {
+		logf("Weitere Ordner dürfen angefragt werden (request_access, jede Freigabe wird bestätigt, gilt bis zum Neustart).")
 	}
 	logf("Warte auf Aufgaben von %s … (Beenden: Fenster schließen oder Strg+C)", client.base)
 	shutdownHook = func() { _, _, _ = client.do("POST", "/api/runner/bye", map[string]any{}, 3*time.Second) }

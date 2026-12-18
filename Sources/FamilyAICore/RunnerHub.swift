@@ -205,6 +205,10 @@ public actor RunnerHub {
             let o = a["old_text"] ?? "", n = a["new_text"] ?? ""
             return ("Datei ändern", (a["path"] ?? "") + "\n\nStatt:\n" + String(o.prefix(600)) + "\n\nNeu:\n" + String(n.prefix(600)))
         case "copy_file": return ("Datei kopieren", (a["from"] ?? "") + " → " + (a["to"] ?? ""))
+        case "request_access":
+            let write = ["write", "schreiben", "readwrite"].contains((a["mode"] ?? "").lowercased())
+            let why = (a["reason"] ?? "").isEmpty ? "" : "\nGrund: " + (a["reason"] ?? "")
+            return ("Zugriff auf weiteren Ordner", (a["path"] ?? "") + "\n" + (write ? "Lesen und schreiben" : "Nur lesen") + why)
         case "start_command": return ("Befehl im Hintergrund starten", a["command"] ?? "")
         case "command_output": return ("Hintergrundbefehl lesen", a["id"] ?? "")
         case "stop_command": return ("Hintergrundbefehl beenden", a["id"] ?? "")

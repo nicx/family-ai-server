@@ -70,6 +70,7 @@ const (
 	idStatus       = 5
 	idUpdate       = 11
 	idChat         = 10
+	idExtra        = 12
 	idLog          = 9
 	idWrites       = 6
 )
@@ -249,6 +250,7 @@ func showMenu(hwnd uintptr) {
 	add(mfSeparator, 0, "")
 	add(checked(!trayConfig.AllowWrites), idWrites, "Auch vor dem Schreiben von Dateien nachfragen")
 	add(checked(trayConfig.ApproveInChat), idChat, "Freigabe im Chat statt als Popup")
+	add(checked(trayConfig.AllowExtraFolders), idExtra, "Weitere Ordner erlauben (auf Nachfrage)")
 	add(mfSeparator, 0, "")
 	auto := uintptr(mfString)
 	if autostartOn() {
@@ -283,6 +285,10 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		case idChat:
 			n := trayConfig
 			n.ApproveInChat = !n.ApproveInChat
+			go func() { _ = saveConfig(n); restart() }()
+		case idExtra:
+			n := trayConfig
+			n.AllowExtraFolders = !n.AllowExtraFolders
 			go func() { _ = saveConfig(n); restart() }()
 		case idWrites:
 			n := trayConfig

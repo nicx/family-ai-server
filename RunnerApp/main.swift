@@ -82,13 +82,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return c
     }
 
-    func save(server: String, token: String, workspace: String, confirmWrites: Bool, autoMode: Bool, approveInChat: Bool, autoUpdate: Bool) {
+    func save(server: String, token: String, workspace: String, confirmWrites: Bool, autoMode: Bool, approveInChat: Bool, extraFolders: Bool, autoUpdate: Bool) {
         var c = (try? JSONSerialization.jsonObject(with: Data(contentsOf: configURL)) as? [String: Any]) ?? [:]
         c["server"] = server; c["token"] = token; c["workspace"] = workspace
         c.removeValue(forKey: "confirmWrites") // alter Schlüssel
         if confirmWrites { c.removeValue(forKey: "allowWrites") } else { c["allowWrites"] = true }
         if autoMode { c["autoMode"] = true } else { c.removeValue(forKey: "autoMode") }
         if approveInChat { c["approveInChat"] = true } else { c.removeValue(forKey: "approveInChat") }
+        if extraFolders { c["allowExtraFolders"] = true } else { c.removeValue(forKey: "allowExtraFolders") }
         if autoUpdate { c.removeValue(forKey: "noAutoUpdate") } else { c["noAutoUpdate"] = true }
         try? FileManager.default.createDirectory(at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
@@ -270,36 +271,40 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let labels = ["Adresse des Servers", "Geräteschlüssel", "Arbeitsordner"]
         let values = [c["server"], c["token"], c["workspace"]].map { $0 as? String ?? "" }
         let hints = ["https://ai.example.org", "fai_dev_…", "/Users/…/Projekte/spiel"]
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 262))
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 288))
         fields = []
         for i in 0..<3 {
-            let y = CGFloat(222 - i * 50)
+            let y = CGFloat(248 - i * 50)
             let l = NSTextField(labelWithString: labels[i]); l.frame = NSRect(x: 0, y: y + 22, width: 380, height: 17)
             let f = NSTextField(frame: NSRect(x: 0, y: y, width: i == 2 ? 290 : 380, height: 24))
             f.stringValue = values[i]; f.placeholderString = hints[i]
             box.addSubview(l); box.addSubview(f); fields.append(f)
         }
         let pick = NSButton(title: "Wählen …", target: self, action: #selector(pickFolder))
-        pick.frame = NSRect(x: 295, y: 120, width: 85, height: 28)
+        pick.frame = NSRect(x: 295, y: 146, width: 85, height: 28)
         pick.bezelStyle = .rounded
         box.addSubview(pick)
         let writes = NSButton(checkboxWithTitle: "Auch vor dem Schreiben von Dateien nachfragen", target: nil, action: nil)
-        writes.frame = NSRect(x: 0, y: 82, width: 380, height: 20)
+        writes.frame = NSRect(x: 0, y: 108, width: 380, height: 20)
         writes.state = (c["allowWrites"] as? Bool) == true ? .off : .on
         box.addSubview(writes)
         let auto = NSButton(checkboxWithTitle: "Automatisch: Schreiben und Build-Befehle ohne Nachfrage", target: nil, action: nil)
-        auto.frame = NSRect(x: 0, y: 56, width: 380, height: 20)
+        auto.frame = NSRect(x: 0, y: 82, width: 380, height: 20)
         auto.state = (c["autoMode"] as? Bool) == true ? .on : .off
         box.addSubview(auto)
         let chat = NSButton(checkboxWithTitle: "Freigabe im Chat statt als Popup", target: nil, action: nil)
-        chat.frame = NSRect(x: 0, y: 30, width: 380, height: 20)
+        chat.frame = NSRect(x: 0, y: 56, width: 380, height: 20)
         chat.state = (c["approveInChat"] as? Bool) == true ? .on : .off
         box.addSubview(chat)
+        let extra = NSButton(checkboxWithTitle: "Weitere Ordner erlauben (die KI fragt, du bestätigst jeden)", target: nil, action: nil)
+        extra.frame = NSRect(x: 0, y: 30, width: 380, height: 20)
+        extra.state = (c["allowExtraFolders"] as? Bool) == true ? .on : .off
+        box.addSubview(extra)
         let upd = NSButton(checkboxWithTitle: "Automatisch aktualisieren (neue Version vom Server holen)", target: nil, action: nil)
         upd.frame = NSRect(x: 0, y: 4, width: 380, height: 20)
         upd.state = (c["noAutoUpdate"] as? Bool) == true ? .off : .on
         box.addSubview(upd)
-        checks = [writes, chat, upd, auto]
+        checks = [writes, chat, upd, auto, extra]
         let a = NSAlert()
         a.messageText = "Family AI Runner einrichten"
         a.informativeText = "Die Werte stehen in der Web-App unter Einstellungen → Computer."
@@ -320,7 +325,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let e = NSAlert(); e.messageText = problem; e.runModal()
                 continue
             }
-            save(server: s, token: t, workspace: w, confirmWrites: checks[0].state == .on, autoMode: checks[3].state == .on, approveInChat: checks[1].state == .on, autoUpdate: checks[2].state == .on)
+            save(server: s, token: t, workspace: w, confirmWrites: checks[0].state == .on, autoMode: checks[3].state == .on, approveInChat: checks[1].state == .on, extraFolders: checks[4].state == .on, autoUpdate: checks[2].state == .on)
             if let p = process {
                 p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.process = nil; self?.start() } }
                 p.terminate()

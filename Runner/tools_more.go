@@ -104,11 +104,11 @@ func (w *Workspace) SearchFiles(args map[string]string) (string, error) {
 
 // MakeDir creates a folder (and missing parents) inside the workspace.
 func (w *Workspace) MakeDir(args map[string]string) (string, error) {
-	p, err := w.Resolve(args["path"])
+	p, err := w.ResolveWrite(args["path"])
 	if err != nil {
 		return "", err
 	}
-	if p == w.Root {
+	if w.isRoot(p) {
 		return "", errors.New("Kein Ordnername angegeben")
 	}
 	if err := os.MkdirAll(p, 0o755); err != nil {
@@ -119,15 +119,15 @@ func (w *Workspace) MakeDir(args map[string]string) (string, error) {
 
 // MoveFile moves or renames a file or folder inside the workspace. It never overwrites.
 func (w *Workspace) MoveFile(args map[string]string) (string, error) {
-	from, err := w.Resolve(args["from"])
+	from, err := w.ResolveWrite(args["from"])
 	if err != nil {
 		return "", err
 	}
-	to, err := w.Resolve(args["to"])
+	to, err := w.ResolveWrite(args["to"])
 	if err != nil {
 		return "", err
 	}
-	if from == w.Root || to == w.Root {
+	if w.isRoot(from) || w.isRoot(to) {
 		return "", errors.New("Der Arbeitsordner selbst kann nicht verschoben werden")
 	}
 	if _, err := os.Lstat(from); err != nil {
@@ -150,11 +150,11 @@ func (w *Workspace) MoveFile(args map[string]string) (string, error) {
 
 // DeleteFile removes one file or one empty folder. Never recursive, never the workspace itself.
 func (w *Workspace) DeleteFile(args map[string]string) (string, error) {
-	p, err := w.Resolve(args["path"])
+	p, err := w.ResolveWrite(args["path"])
 	if err != nil {
 		return "", err
 	}
-	if p == w.Root {
+	if w.isRoot(p) {
 		return "", errors.New("Der Arbeitsordner selbst kann nicht gelöscht werden")
 	}
 	info, err := os.Lstat(p)
@@ -185,7 +185,7 @@ const maxSaveFileBytes = 12 << 20
 // SaveFile writes a finished document made by the server (base64 in args["data"]) into the workspace.
 // It never overwrites: an existing name gets " (2)", " (3)", … and the result names the real file.
 func (w *Workspace) SaveFile(args map[string]string) (string, error) {
-	p, err := w.Resolve(args["path"])
+	p, err := w.ResolveWrite(args["path"])
 	if err != nil {
 		return "", err
 	}

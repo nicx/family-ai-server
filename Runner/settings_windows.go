@@ -65,13 +65,13 @@ const (
 
 // settingsUI is the state of the one settings window (only one can be open).
 type settingsUI struct {
-	hwnd                                                          uintptr
-	server, token, folder, chkWrites, chkAuto, chkChat, chkUpdate uintptr
-	status, btnTest                                               uintptr
-	font                                                          uintptr
-	base, result                                                  Config
-	ok                                                            bool
-	testText                                                      string
+	hwnd                                                                    uintptr
+	server, token, folder, chkWrites, chkAuto, chkChat, chkExtra, chkUpdate uintptr
+	status, btnTest                                                         uintptr
+	font                                                                    uintptr
+	base, result                                                            Config
+	ok                                                                      bool
+	testText                                                                string
 }
 
 var (
@@ -132,7 +132,7 @@ func editSettings(c Config) (Config, bool) {
 	defer deleteObject.Call(ui.font)
 
 	// Window sized so that the client area is 480 x 322, centred on the screen.
-	const cw, ch = 480, 372
+	const cw, ch = 480, 396
 	style := uintptr(wsCaptionSys)
 	rc := struct{ l, t, r, b int32 }{0, 0, cw, ch}
 	adjustWindow.Call(uintptr(unsafe.Pointer(&rc)), style, 0, wsExTopmost)
@@ -167,15 +167,17 @@ func editSettings(c Config) (Config, bool) {
 	ui.chkWrites = ui.control("BUTTON", "Auch vor dem Schreiben von Dateien nachfragen", wsTabstop|bsAutoCheck, 0, 16, 182, 448, 20, 121)
 	ui.chkAuto = ui.control("BUTTON", "Automatisch: Schreiben und Build-Befehle (java, gradle …) ohne Nachfrage", wsTabstop|bsAutoCheck, 0, 16, 206, 448, 20, 124)
 	ui.chkChat = ui.control("BUTTON", "Freigabe im Chat statt als Popup auf diesem Computer", wsTabstop|bsAutoCheck, 0, 16, 230, 448, 20, 122)
-	ui.chkUpdate = ui.control("BUTTON", "Automatisch aktualisieren (neue Version vom Server holen)", wsTabstop|bsAutoCheck, 0, 16, 254, 448, 20, 123)
+	ui.chkExtra = ui.control("BUTTON", "Weitere Ordner erlauben (die KI fragt, du bestätigst jeden)", wsTabstop|bsAutoCheck, 0, 16, 254, 448, 20, 125)
+	ui.chkUpdate = ui.control("BUTTON", "Automatisch aktualisieren (neue Version vom Server holen)", wsTabstop|bsAutoCheck, 0, 16, 278, 448, 20, 123)
 	setCheck(ui.chkWrites, !c.AllowWrites)
 	setCheck(ui.chkAuto, c.AutoMode)
 	setCheck(ui.chkChat, c.ApproveInChat)
+	setCheck(ui.chkExtra, c.AllowExtraFolders)
 	setCheck(ui.chkUpdate, !c.NoAutoUpdate)
-	ui.btnTest = ui.control("BUTTON", "Verbindung testen", wsTabstop, 0, 16, 290, 140, 26, idTest)
-	ui.status = ui.control("STATIC", "", 0, 0, 168, 288, 296, 34, 0)
-	ui.control("BUTTON", "Speichern", wsTabstop|bsDefPush, 0, 284, 334, 88, 28, idOK)
-	ui.control("BUTTON", "Abbrechen", wsTabstop, 0, 376, 334, 88, 28, idCancel)
+	ui.btnTest = ui.control("BUTTON", "Verbindung testen", wsTabstop, 0, 16, 314, 140, 26, idTest)
+	ui.status = ui.control("STATIC", "", 0, 0, 168, 312, 296, 34, 0)
+	ui.control("BUTTON", "Speichern", wsTabstop|bsDefPush, 0, 284, 358, 88, 28, idOK)
+	ui.control("BUTTON", "Abbrechen", wsTabstop, 0, 376, 358, 88, 28, idCancel)
 
 	showWindow.Call(hwnd, 5) // SW_SHOW
 	setForeground.Call(hwnd)
@@ -238,6 +240,7 @@ func (ui *settingsUI) values() Config {
 	n.AllowWrites = !isChecked(ui.chkWrites)
 	n.AutoMode = isChecked(ui.chkAuto)
 	n.ApproveInChat = isChecked(ui.chkChat)
+	n.AllowExtraFolders = isChecked(ui.chkExtra)
 	n.NoAutoUpdate = !isChecked(ui.chkUpdate)
 	return n
 }

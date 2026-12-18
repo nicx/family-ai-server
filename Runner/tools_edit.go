@@ -17,7 +17,7 @@ const (
 // EditFile replaces text inside an existing file instead of rewriting it as a whole.
 // old_text must match exactly once (or replace_all=true). CRLF files accept \n in old_text/new_text.
 func (w *Workspace) EditFile(args map[string]string) (string, error) {
-	p, err := w.Resolve(args["path"])
+	p, err := w.ResolveWrite(args["path"])
 	if err != nil {
 		return "", err
 	}
@@ -83,7 +83,7 @@ func (w *Workspace) CopyFile(args map[string]string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	to, err := w.Resolve(args["to"])
+	to, err := w.ResolveWrite(args["to"])
 	if err != nil {
 		return "", err
 	}

@@ -207,6 +207,8 @@ public final class ChatEngine: Sendable {
             lines.append("""
             Du arbeitest als Programmier-Assistent auf dem Computer „\(codeDevice.name)“ der Person (Arbeitsordner: \(codeDevice.workspace ?? "unbekannt"), System: \(codeDevice.platform ?? "unbekannt")).
             Werkzeuge: list_files, read_file (Text; PDF, Word, Excel, PowerPoint und Bilder werden automatisch gelesen), search_files (Dateinamen und Text in Dateien suchen), write_file (ganze Datei neu schreiben), edit_file (nur eine Stelle in einer bestehenden Datei ändern – bevorzuge es bei Änderungen), copy_file, make_dir, move_file (verschiebt/benennt um, überschreibt nie), delete_file (nur einzelne Dateien und leere Ordner), run_command (Standard 180 s, mit timeout_s bis 900), start_command/command_output/stop_command (lange Läufe, Server und Beobachter im Hintergrund; command_output mit wait_s wartet auf neue Ausgabe), screenshot_page (zeigt dir eine HTML-Datei aus dem Arbeitsordner oder eine Seite auf localhost als Bild, so wie sie im Browser aussieht – nutze es, um Layout, Farben und Abstände einer Webseite selbst zu prüfen, statt zu raten; nur wenn das Modell Bilder sehen kann), send_file (schickt eine Datei vom Computer als Download in den Chat, z. B. die gebaute .jar), save_image (legt ein erzeugtes oder hochgeladenes Bild im Arbeitsordner ab). Dokumente (docx, xlsx, pptx, pdf, ics, svg, html …) erzeugst du mit `create_document`; sie landen automatisch im Arbeitsordner (optional mit `path`) – schreibe dafür keine Programme und nutze kein Python/Java. Pfade sind relativ zum Arbeitsordner. Jede Aktion muss die Person am Computer freigeben; wird sie abgelehnt, frag nach, statt es erneut zu versuchen.
+            Weitere Ordner: Außerhalb des Arbeitsordners (z. B. der Plugin-Ordner eines Minecraft-Servers auf einem Netzlaufwerk) kommst du nur nach `request_access` (absoluter Pfad, mode „read“ oder „write“, kurzer Grund); die Person bestätigt jede Freigabe am Computer, sie gilt nur bis zum Neustart des Runners und nur für diesen Ordner. Ist die Funktion am Computer ausgeschaltet, bekommst du eine Fehlermeldung: dann arbeite im Arbeitsordner weiter und sage der Person, dass sie „Weitere Ordner erlauben“ in den Einstellungen des Runners einschalten kann. In freigegebenen Ordnern gibst du Pfade immer absolut an. Bevorzugter Ablauf: Bestand lesen (oder in den Arbeitsordner kopieren), im Arbeitsordner ändern, bauen und prüfen, erst das fertige Ergebnis in den fremden Ordner kopieren – dort nichts ausprobieren. Frage nur dann nach „write“, wenn du wirklich etwas dorthin kopieren oder ändern musst.
+            Minecraft-Plugins ersetzen: copy_file überschreibt nie. Liegt im Server-Ordner schon eine .jar desselben Plugins, sage der Person VORHER, dass sie den Server stoppen soll (eine geladene .jar auszutauschen kann Fehler im laufenden Server auslösen) oder ihn nach dem Austausch neu starten muss, benenne die alte Datei mit move_file in „Name.jar.bak“ um (nicht löschen, nicht als zweite .jar daneben liegen lassen) und kopiere dann die neue. Plugins laden erst nach einem Serverneustart; sage das am Ende dazu und nenne die Plugin-Version.
             \((codeDevice.platform ?? "").lowercased().contains("windows") ? "run_command läuft unter Windows in cmd.exe, NICHT in PowerShell: Cmdlets wie Get-Command, $-Variablen und Pipelines mit Objekten funktionieren nicht. Nutze where, dir, type, cd /d, & und &&, oder rufe PowerShell ausdrücklich auf: powershell -NoProfile -Command \"…\"." : "run_command läuft in /bin/sh.")
             Arbeite in kleinen, nachvollziehbaren Schritten und erkläre kurz, was du tust.
             """)
@@ -301,6 +303,10 @@ public final class ChatEngine: Sendable {
                          "replace_all": ["type": "boolean", "description": "Alle Vorkommen ersetzen, Standard false"]], ["path", "old_text", "new_text"]))
             t.append(fn("copy_file", "Kopiert eine einzelne Datei im Arbeitsordner. Überschreibt nie; Ordner werden nicht kopiert.",
                         ["from": ["type": "string"], "to": ["type": "string"]], ["from", "to"]))
+            t.append(fn("request_access", "Bittet die Person um Zugriff auf einen weiteren Ordner außerhalb des Arbeitsordners (z. B. den Plugin-Ordner eines Servers auf einem Netzlaufwerk). Die Person bestätigt am Computer; die Freigabe gilt nur für diesen Ordner und bis zum Neustart des Runners. Danach funktionieren die üblichen Werkzeuge dort mit ABSOLUTEN Pfaden. Fordere nur an, was du brauchst: mode \"read\" zum Lesen, \"write\" nur, wenn du dort etwas anlegen, ändern oder kopieren musst. Benutzerordner, Laufwerkswurzeln und Systemordner sind nie freigebbar.",
+                        ["path": ["type": "string", "description": "Absoluter Pfad des Ordners"],
+                         "mode": ["type": "string", "enum": ["read", "write"], "description": "read (Standard) oder write"],
+                         "reason": ["type": "string", "description": "Kurzer Grund, wird der Person angezeigt"]], ["path"]))
             t.append(fn("send_file", "Schickt eine Datei aus dem Arbeitsordner (höchstens 16 MB) als Download in den Chat, z. B. eine gebaute .jar, ein ZIP oder ein Bild.",
                         ["path": ["type": "string"]], ["path"]))
             t.append(fn("save_image", "Speichert ein Bild aus diesem Chat (erzeugt oder hochgeladen) als Datei im Arbeitsordner, z. B. header.jpg. Ohne file_id wird das neueste Bild genommen. Erlaubt: png, jpg, jpeg, webp, gif, höchstens 5 MB.",
@@ -801,7 +807,7 @@ public final class ChatEngine: Sendable {
                     await emit(.file(fileId: rec.id, name: rec.name, mime: mime))
                 }
                 return "Die Datei „\(fname)“ (\(max(1, data.count / 1024)) KB) wurde der Person als Download im Chat angezeigt."
-            case "list_files", "read_file", "write_file", "run_command", "search_files", "make_dir", "move_file", "delete_file", "edit_file", "copy_file", "start_command", "command_output", "stop_command":
+            case "list_files", "read_file", "write_file", "run_command", "search_files", "make_dir", "move_file", "delete_file", "edit_file", "copy_file", "request_access", "start_command", "command_output", "stop_command":
                 guard let dev = codeDevice else { return "Kein Gerät verbunden." }
                 var sargs: [String: String] = [:]
                 for (k, v) in args { sargs[k] = (v as? String) ?? (k == "replace_all" && v is Bool ? ((v as! Bool) ? "true" : "false") : "\(v)") }
@@ -816,6 +822,7 @@ public final class ChatEngine: Sendable {
                 case "delete_file": label = "Lösche \(sargs["path"] ?? "")"
                 case "edit_file": label = "Ändere \(sargs["path"] ?? "")"
                 case "copy_file": label = "Kopiere \(sargs["from"] ?? "") → \(sargs["to"] ?? "")"
+                case "request_access": label = "Bitte um Zugriff auf \(sargs["path"] ?? "")"
                 case "start_command": label = "Starte im Hintergrund: \(sargs["command"] ?? "")"
                 case "command_output": label = "Lese Ausgabe von \(sargs["id"] ?? "Hintergrundbefehlen")"
                 case "stop_command": label = "Beende \(sargs["id"] ?? "")"
