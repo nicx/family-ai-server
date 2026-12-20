@@ -622,9 +622,10 @@ struct FamilyAICoreTests {
     }
 
     func testMinecraftConsole() {
-        XCTAssertEqual(MinecraftConsole.containers("mc-lobby, mc-smp;mc_x\nbad name!"), ["mc-lobby", "mc-smp", "mc_x", "bad"])
-        XCTAssertEqual(MinecraftConsole.containers(""), [])
-        XCTAssertEqual(MinecraftConsole.containers("a/b, $(x), ok"), ["ok"])
+        let ps = "mc-b\titzg/minecraft-server:java21\trunning\nmc-a\titzg/minecraft-server\texited\nmc-p\titzg/mc-proxy:java25\trunning\nmc-rcon\titzg/rcon\trunning\nbad name\titzg/minecraft-server\trunning\n"
+        XCTAssertEqual(MinecraftConsole.parse(ps).map(\.name), ["mc-a", "mc-b", "mc-p"])
+        XCTAssertEqual(MinecraftConsole.parse(ps).filter(\.running).count, 2)
+        XCTAssertEqual(MinecraftConsole.parse("").count, 0)
         XCTAssertEqual(MinecraftConsole.clean("/lp group owner info"), "lp group owner info")
         XCTAssertEqual(MinecraftConsole.clean("  //say hi "), "say hi")
         XCTAssertNil(MinecraftConsole.clean(""))
@@ -637,7 +638,6 @@ struct FamilyAICoreTests {
         let back = json.flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
         check(back?.minecraftConsole == true, "Profil-Schalter bleibt erhalten")
         check((try? JSONDecoder().decode(Profile.self, from: Data("{}".utf8)))?.minecraftConsole == false, "alte Profile: aus")
-        check((try? JSONDecoder().decode(GlobalSettings.self, from: Data("{}".utf8)))?.minecraftContainers == "", "alte Einstellungen: leer")
     }
 
     func testDownscaledJPEG() {

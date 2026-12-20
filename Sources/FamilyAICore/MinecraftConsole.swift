@@ -2,13 +2,28 @@ import Foundation
 
 /// Konsolenbefehle an Minecraft-Server, die als Docker-Container auf demselben Rechner wie dieser Server laufen
 /// (itzg-Image: `mc-send-to-console` schreibt in die Konsolen-Pipe, auch für LuckPerms-Befehle, die über RCON scheitern).
-/// Nur Container aus `GlobalSettings.minecraftContainers`, nur für Personen mit `Profile.minecraftConsole`, und jeder
-/// Befehl wird vorher am Computer der Person bestätigt (Runner-Werkzeug `minecraft_confirm`).
+/// Die Server werden selbst gefunden (Docker-Container mit dem Image itzg/minecraft-server bzw. itzg/mc-proxy, auch
+/// gestoppte) – nichts muss eingetragen werden. Nur für Personen mit `Profile.minecraftConsole`, und jeder Befehl wird
+/// vorher am Computer der Person bestätigt (Runner-Werkzeug `minecraft_confirm`).
 enum MinecraftConsole {
-    /// Erlaubte Container-Namen aus der Einstellung.
-    static func containers(_ setting: String) -> [String] {
-        setting.split(whereSeparator: { ",; \n\t".contains($0) }).map(String.init)
-            .filter { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || "_.-".contains($0) } }
+    struct Server { let name: String; let running: Bool }
+
+    /// Findet die Minecraft-Container (auch gestoppte; lazymc stoppt Server, solange niemand online ist).
+    static func servers() async -> [Server]? {
+        await Task.detached { () -> [Server]? in
+            guard let r = docker(["ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"]), r.status == 0 else { return nil }
+            return parse(r.output)
+        }.value
+    }
+
+    /// Liest die Ausgabe von `docker ps -a` (Name, Image, Zustand getrennt durch Tabulator).
+    static func parse(_ out: String) -> [Server] {
+        out.split(separator: "\n").compactMap { line in
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count >= 3, f[1].hasPrefix("itzg/minecraft-server") || f[1].hasPrefix("itzg/mc-proxy"),
+                  f[0].allSatisfy({ $0.isLetter || $0.isNumber || "_.-".contains($0) }) else { return nil }
+            return Server(name: f[0], running: f[2] == "running")
+        }.sorted { $0.name < $1.name }
     }
 
     /// Bereinigt einen Befehl (ohne führenden Schrägstrich); nil, wenn er nicht gesendet werden darf.
@@ -48,10 +63,16 @@ enum MinecraftConsole {
         guard let r = docker(["exec", container, "mc-send-to-console", command]) else {
             return (false, "Docker ist auf dem Server nicht erreichbar.")
         }
-        guard r.status == 0 else {
-            let why = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            let asleep = why.contains("is not running") || why.contains("No such container")
-            return (false, "Der Befehl ging nicht durch" + (asleep ? " – der Server läuft gerade nicht (er schläft, solange niemand online ist; ein Spieler muss ihn per Beitritt wecken)." : ": \(String(why.prefix(300)))"))
+        if r.status != 0 {
+            // Ohne Konsolen-Pipe (CREATE_CONSOLE_IN_PIPE) bleibt RCON; dort scheitern allerdings LuckPerms-Befehle.
+            let parts = command.split(separator: " ").map(String.init)
+            let rc = docker(["exec", container, "rcon-cli"] + parts)
+            guard let rc, rc.status == 0 else {
+                let why = (rc?.output ?? r.output).trimmingCharacters(in: .whitespacesAndNewlines)
+                return (false, "Der Befehl ging nicht durch: \(String(why.prefix(300)))")
+            }
+            let out = rc.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (true, "Befehl über RCON gesendet (dieser Server hat keine Konsolen-Pipe; LuckPerms-Befehle gehen so nicht). Antwort:\n" + (out.isEmpty ? "(leer)" : String(out.prefix(3000))))
         }
         Thread.sleep(forTimeInterval: 2.5)
         let logs = docker(["logs", "--since", since, container])?.output ?? ""
