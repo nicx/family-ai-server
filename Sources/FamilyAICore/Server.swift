@@ -198,6 +198,22 @@ public final class FamilyServer: Sendable {
         return user.profile.code && models.contains(where: { $0.id == m }) ? m : nil
     }
 
+    /// Ein Chat, dessen Modell die Person nicht mehr nutzen darf (z. B. nach einer Umstellung des Standard- oder Programmier-Modells),
+    /// wechselt auf das jetzt gültige Modell – sonst bliebe er für immer beim alten, und ohne Auswahl (nur ein Modell erlaubt)
+    /// ließe sich das nicht ändern. Admins dürfen alle Modelle und bleiben unberührt.
+    func usableChat(_ chat: Chat, for user: User) async -> Chat {
+        guard user.role != .admin, chat.userId == user.id else { return chat }
+        let models = await allowedModels(for: user)
+        guard !models.isEmpty, !models.contains(where: { $0.id == chat.model }) else { return chat }
+        var fixed = chat
+        let code = chat.mode == "code" ? await codeModel(for: user, models: models) : nil
+        let fallback = await defaultModel(for: user, models: models)
+        guard let m = code ?? fallback else { return chat }
+        fixed.model = m
+        try? await store.updateChat(fixed)
+        return fixed
+    }
+
     // MARK: - Router
 
     func buildRouter() -> Router<FamilyContext> {
@@ -501,8 +517,9 @@ public final class FamilyServer: Sendable {
 
         api.get("chats/:id") { [self] request, context in
             let s = try await session(request)
-            guard let chat = try await store.chat(id: try context.parameters.require("id")),
-                  try await canRead(viewer: s.user, ownerId: chat.userId) else { throw APIError.notFound }
+            guard let stored = try await store.chat(id: try context.parameters.require("id")),
+                  try await canRead(viewer: s.user, ownerId: stored.userId) else { throw APIError.notFound }
+            let chat = await usableChat(stored, for: s.user)
             let msgs = try await store.messages(chatId: chat.id)
             let owner = chat.userId == s.user.id ? s.user.displayName : (try await store.user(id: chat.userId))?.displayName ?? ""
             return HTTP.json(["chat": HTTP.toJSON(chat), "messages": HTTP.toJSON(msgs), "readOnly": chat.userId != s.user.id,
@@ -551,7 +568,7 @@ public final class FamilyServer: Sendable {
 
         api.post("chats/:id/messages") { [self] request, context in
             let s = try await session(request)
-            let chat = try await ownedChat(try context.parameters.require("id"), s.user)
+            let chat = await usableChat(try await ownedChat(try context.parameters.require("id"), s.user), for: s.user)
             guard await chatLimiter.allow(s.user.id) else { throw APIError(.tooManyRequests, "Zu viele Nachrichten in kurzer Zeit.") }
             let o = try await HTTP.object(request)
             let content = ((o["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -577,7 +594,7 @@ public final class FamilyServer: Sendable {
 
         api.post("chats/:id/regenerate") { [self] request, context in
             let s = try await session(request)
-            let chat = try await ownedChat(try context.parameters.require("id"), s.user)
+            let chat = await usableChat(try await ownedChat(try context.parameters.require("id"), s.user), for: s.user)
             let msgs = try await store.messages(chatId: chat.id)
             if let last = msgs.last, last.role == "assistant" {
                 try await store.deleteMessages(chatId: chat.id, after: last.createdAt)
