@@ -340,6 +340,12 @@ func describe(job Job, ws *Workspace) (string, string) {
 			t += "\n(Chat: " + job.ChatTitle + ")"
 		}
 		return "Zugriff auf weiteren Ordner", t + "\n\nDie Freigabe gilt, bis dieser Runner neu startet. Löschen fragt immer einzeln nach."
+	case "minecraft_confirm":
+		t := "Die KI möchte auf dem Minecraft-Server „" + a["server"] + "“ diesen Befehl in der Konsole ausführen (volle Rechte, wie ein Operator):\n\n" + a["command"]
+		if job.ChatTitle != "" {
+			t += "\n\n(Chat: " + job.ChatTitle + ")"
+		}
+		return "Minecraft-Befehl senden", t + "\n\nDer Befehl läuft nicht auf diesem Computer, sondern auf dem Server der Familie."
 	case "run_command":
 		return "Befehl ausführen", head + "\nBefehl:\n" + a["command"]
 	case "write_file":
@@ -395,6 +401,9 @@ func needsConfirmation(tool string, c Config) bool { return needsConfirmationFor
 
 // needsConfirmationFor decides whether the person must approve this job (args are needed for auto mode's command check).
 func needsConfirmationFor(tool string, args map[string]string, c Config) bool {
+	if tool == "minecraft_confirm" {
+		return true // Konsolenbefehle werden immer einzeln bestätigt, auch mit allow-all und im Auto-Modus
+	}
 	if tool == "request_access" {
 		return true // ein neuer Ordner wird immer bestätigt, auch mit allow-all und im Auto-Modus
 	}
@@ -430,7 +439,7 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string
 		}
 	}
 	title, text := describe(job, ws)
-	if needsConfirmationFor(job.Tool, job.Args, c) {
+	ask := func(title, text string) bool {
 		allowed, viaChat := false, false
 		if c.ApproveInChat && client != nil {
 			allowed, viaChat = askInChat(client, job, title)
@@ -441,9 +450,25 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string
 		}
 		if !allowed {
 			logf("→ abgelehnt")
+		}
+		return allowed
+	}
+	confirmed := false
+	// Schreiben in einen Ordner, der bisher nur zum Lesen freigegeben ist: immer nachfragen (auch mit allow-all/Auto-Modus),
+	// die Zustimmung gilt zugleich für diese Aktion und hebt die Freigabe des Ordners auf „schreiben“.
+	if folder := ws.readOnlyGrantFor(job); folder != "" {
+		if !ask("Schreiben in freigegebenen Ordner", "Dieser Ordner ist bisher nur zum Lesen freigegeben:\n"+folder+"\n\nDie KI möchte dort etwas ändern:\n\n"+text+
+			"\n\nWenn du zustimmst, darf sie in diesem Ordner schreiben, bis dieser Runner neu startet. Löschen fragt weiterhin immer einzeln nach.") {
 			return false, "Die Person hat die Aktion abgelehnt.", ""
 		}
-	} else {
+		ws.upgradeGrant(folder)
+		confirmed = true
+	}
+	if !confirmed && needsConfirmationFor(job.Tool, job.Args, c) {
+		if !ask(title, text) {
+			return false, "Die Person hat die Aktion abgelehnt.", ""
+		}
+	} else if !confirmed {
 		logf("%s: %s", title, firstNonEmpty(job.Args["path"], job.Args["command"], job.Args["query"], job.Args["name"], job.Args["from"], "."))
 	}
 	tools := map[string]func(map[string]string) (string, error){
@@ -451,7 +476,8 @@ func run(job Job, ws *Workspace, c Config, client *Client) (bool, string, string
 		"write_file": ws.WriteFile, "run_command": ws.RunCommand, "save_image": ws.SaveImage, "save_file": ws.SaveFile,
 		"search_files": ws.SearchFiles, "make_dir": ws.MakeDir, "move_file": ws.MoveFile, "delete_file": ws.DeleteFile,
 		"edit_file": ws.EditFile, "copy_file": ws.CopyFile, "request_access": ws.RequestAccess,
-		"start_command": ws.StartCommand, "command_output": ws.CommandOutput, "stop_command": ws.StopCommand,
+		"minecraft_confirm": func(map[string]string) (string, error) { return "Bestätigt.", nil },
+		"start_command":     ws.StartCommand, "command_output": ws.CommandOutput, "stop_command": ws.StopCommand,
 	}
 	if job.Tool == "read_binary" {
 		name, data, err := ws.ReadBinary(job.Args)

@@ -39,7 +39,7 @@ struct FamilyAICoreTests {
         do { try await t.testCompactionFlow() } catch { check(false, "Komprimierung: \(error)") }
         await t.testRunnerHubRoundtrip()
         t.testRunnerDescribeNewTools()
-        t.testDocumentFactory(); t.testDocumentFactoryExtra(); t.testCalculator(); t.testWebFetchGuards(); t.testLearningMode(); t.testRunnerFileTools()
+        t.testDocumentFactory(); t.testDocumentFactoryExtra(); t.testCalculator(); t.testWebFetchGuards(); t.testLearningMode(); t.testRunnerFileTools(); t.testMinecraftConsole()
         await t.testRunnerApprovalInChat()
         await t.testStreaming()
         await t.testWebFetchLive()
@@ -613,12 +613,31 @@ struct FamilyAICoreTests {
         XCTAssertNil(ChatEngine.binaryKind("main.java"))
         XCTAssertEqual(ChatEngine.mime(for: "plugin.jar"), "application/java-archive")
         XCTAssertEqual(ChatEngine.mime(for: "x.unbekannt"), "application/octet-stream")
-        for tool in ["edit_file", "copy_file", "request_access", "start_command", "command_output", "stop_command", "read_binary"] {
+        for tool in ["edit_file", "copy_file", "request_access", "minecraft_confirm", "start_command", "command_output", "stop_command", "read_binary"] {
             let d = RunnerHub.describe(RunnerHub.Job(id: "1", tool: tool, args: ["path": "a", "command": "gradle build", "id": "p1", "old_text": "x", "new_text": "y", "from": "a", "to": "b"], chatTitle: nil))
             check(!d.title.isEmpty && d.title != "Dateien auflisten", "describe \(tool)")
         }
         let r = RunnerHub.JobResult(ok: true, output: "x")
         check(r.data == nil, "JobResult ohne Daten")
+    }
+
+    func testMinecraftConsole() {
+        XCTAssertEqual(MinecraftConsole.containers("mc-lobby, mc-smp;mc_x\nbad name!"), ["mc-lobby", "mc-smp", "mc_x", "bad"])
+        XCTAssertEqual(MinecraftConsole.containers(""), [])
+        XCTAssertEqual(MinecraftConsole.containers("a/b, $(x), ok"), ["ok"])
+        XCTAssertEqual(MinecraftConsole.clean("/lp group owner info"), "lp group owner info")
+        XCTAssertEqual(MinecraftConsole.clean("  //say hi "), "say hi")
+        XCTAssertNil(MinecraftConsole.clean(""))
+        XCTAssertNil(MinecraftConsole.clean("say a\nstop"))
+        XCTAssertNil(MinecraftConsole.clean(String(repeating: "a", count: 401)))
+        var u = Profile()
+        check(!u.minecraftConsole, "Konsole standardmäßig aus")
+        u.minecraftConsole = true
+        let json = try? JSONEncoder().encode(u)
+        let back = json.flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
+        check(back?.minecraftConsole == true, "Profil-Schalter bleibt erhalten")
+        check((try? JSONDecoder().decode(Profile.self, from: Data("{}".utf8)))?.minecraftConsole == false, "alte Profile: aus")
+        check((try? JSONDecoder().decode(GlobalSettings.self, from: Data("{}".utf8)))?.minecraftContainers == "", "alte Einstellungen: leer")
     }
 
     func testDownscaledJPEG() {

@@ -209,6 +209,7 @@ public actor RunnerHub {
             let write = ["write", "schreiben", "readwrite"].contains((a["mode"] ?? "").lowercased())
             let why = (a["reason"] ?? "").isEmpty ? "" : "\nGrund: " + (a["reason"] ?? "")
             return ("Zugriff auf weiteren Ordner", (a["path"] ?? "") + "\n" + (write ? "Lesen und schreiben" : "Nur lesen") + why)
+        case "minecraft_confirm": return ("Minecraft-Befehl senden", "Server: " + (a["server"] ?? "") + "\n" + (a["command"] ?? ""))
         case "start_command": return ("Befehl im Hintergrund starten", a["command"] ?? "")
         case "command_output": return ("Hintergrundbefehl lesen", a["id"] ?? "")
         case "stop_command": return ("Hintergrundbefehl beenden", a["id"] ?? "")

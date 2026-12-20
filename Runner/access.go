@@ -203,3 +203,58 @@ func (w *Workspace) isRoot(p string) bool {
 	}
 	return false
 }
+
+// writeTargets nennt die Pfade, die ein Schreibwerkzeug verändern würde.
+func writeTargets(job Job) []string {
+	a := job.Args
+	switch job.Tool {
+	case "write_file", "save_image", "save_file", "edit_file", "make_dir", "delete_file":
+		return []string{a["path"]}
+	case "copy_file":
+		return []string{a["to"]}
+	case "move_file":
+		return []string{a["from"], a["to"]}
+	}
+	return nil
+}
+
+// grantOf liefert die Freigabe, in der ein (aufgelöster) Pfad liegt.
+func (w *Workspace) grantOf(real string) (grant, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	for _, g := range w.grants {
+		if within(g.Path, real) {
+			return g, true
+		}
+	}
+	return grant{}, false
+}
+
+// readOnlyGrantFor liefert den nur lesbar freigegebenen Ordner, in dem ein Schreibwerkzeug etwas ändern würde, sonst "".
+func (w *Workspace) readOnlyGrantFor(job Job) string {
+	for _, rel := range writeTargets(job) {
+		rel = strings.TrimSpace(rel)
+		if rel == "" || !filepath.IsAbs(rel) {
+			continue
+		}
+		real, err := evalExisting(filepath.Clean(rel))
+		if err != nil || within(w.Root, real) {
+			continue
+		}
+		if g, ok := w.grantOf(real); ok && !g.Write {
+			return g.Path
+		}
+	}
+	return ""
+}
+
+// upgradeGrant erlaubt in einem bestehenden Ordner auch das Schreiben (nach Bestätigung).
+func (w *Workspace) upgradeGrant(folder string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i, g := range w.grants {
+		if g.Path == folder {
+			w.grants[i].Write = true
+		}
+	}
+}

@@ -292,3 +292,77 @@ func TestRunRequestAccess(t *testing.T) {
 		t.Fatalf("zweiter Ordner bei ausgeschaltetem Schalter: ok=%v grants=%d", ok, len(ws.grants))
 	}
 }
+
+// Schreiben in einen nur lesbar freigegebenen Ordner fragt immer nach (auch mit allow-all/Auto-Modus),
+// die Zustimmung hebt die Freigabe auf „schreiben“, und danach gelten die normalen Regeln.
+func TestWriteIntoReadOnlyGrantAsks(t *testing.T) {
+	fakeHome(t)
+	ws := newWS(t)
+	plugins := mkdir(t, t.TempDir(), "plugins")
+	if _, err := ws.RequestAccess(map[string]string{"path": plugins, "mode": "read"}); err != nil {
+		t.Fatal(err)
+	}
+	asked, answer := 0, false
+	old := confirmFn
+	confirmFn = func(title, text string) bool {
+		asked++
+		if !strings.Contains(text, plugins) || !strings.Contains(text, "nur zum Lesen") {
+			t.Errorf("Nachfrage muss Ordner und Lesezugriff nennen: %q", text)
+		}
+		return answer
+	}
+	defer func() { confirmFn = old }()
+	target := filepath.Join(plugins, "x.yml")
+	w := Job{ID: "1", Tool: "write_file", Args: map[string]string{"path": target, "content": "a"}}
+	cfg := Config{AllowExtraFolders: true, AllowAll: true, AutoMode: true}
+
+	ok, _, _ := run(w, ws, cfg, nil)
+	if ok || asked != 1 {
+		t.Fatalf("abgelehnt: ok=%v asked=%d", ok, asked)
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Fatal("Datei darf nicht entstehen")
+	}
+	answer = true
+	ok, msg, _ := run(w, ws, cfg, nil)
+	if !ok || asked != 2 {
+		t.Fatalf("erlaubt: ok=%v asked=%d msg=%q", ok, asked, msg)
+	}
+	// Jetzt schreibbar: mit allow-all keine weitere Nachfrage
+	w2 := Job{ID: "2", Tool: "write_file", Args: map[string]string{"path": filepath.Join(plugins, "y.yml"), "content": "b"}}
+	ok, _, _ = run(w2, ws, cfg, nil)
+	if !ok || asked != 2 {
+		t.Fatalf("nach Freigabe: ok=%v asked=%d", ok, asked)
+	}
+	// Im Arbeitsordner wird dadurch nichts zusätzlich gefragt
+	in := Job{ID: "3", Tool: "write_file", Args: map[string]string{"path": "z.txt", "content": "c"}}
+	ok, _, _ = run(in, ws, cfg, nil)
+	if !ok || asked != 2 {
+		t.Fatalf("Arbeitsordner: ok=%v asked=%d", ok, asked)
+	}
+}
+
+// Konsolenbefehle fragt der Runner immer ab (nur Bestätigung, ausgeführt wird auf dem Server).
+func TestMinecraftConfirmAlwaysAsks(t *testing.T) {
+	fakeHome(t)
+	ws := newWS(t)
+	asked, answer := 0, false
+	old := confirmFn
+	confirmFn = func(title, text string) bool {
+		asked++
+		if !strings.Contains(text, "lp group owner info") || !strings.Contains(text, "survival") {
+			t.Errorf("Nachfrage muss Server und Befehl nennen: %q", text)
+		}
+		return answer
+	}
+	defer func() { confirmFn = old }()
+	job := Job{ID: "1", Tool: "minecraft_confirm", Args: map[string]string{"server": "survival", "command": "lp group owner info"}}
+	cfg := Config{AllowAll: true, AutoMode: true, AllowWrites: true}
+	if ok, _, _ := run(job, ws, cfg, nil); ok || asked != 1 {
+		t.Fatalf("abgelehnt: ok=%v asked=%d", ok, asked)
+	}
+	answer = true
+	if ok, _, _ := run(job, ws, cfg, nil); !ok || asked != 2 {
+		t.Fatalf("erlaubt: ok=%v asked=%d", ok, asked)
+	}
+}

@@ -1435,11 +1435,11 @@ async function editUser(u, listBox) {
   if (p.escalationModel && p.escalationModel !== "off" && !catalog.some((m) => m.id === p.escalationModel)) f.escalation.append(h("option", { value: p.escalationModel }, `${p.escalationModel} (${t("modelUnavailable")})`));
   f.escalation.value = p.escalationModel || "";
   const picker = modelPicker(catalog, p.allowedModels);
-  const feats = { images: p.images, voice: p.voice, webSearch: p.webSearch, memory: p.memory, documents: p.documents, code: p.code, parentalView: p.parentalView,
+  const feats = { images: p.images, voice: p.voice, webSearch: p.webSearch, memory: p.memory, documents: p.documents, code: p.code, minecraftConsole: p.minecraftConsole ?? false, parentalView: p.parentalView,
     learningMode: p.learningMode ?? ((u?.role || "child") === "child"),
     showCosts: p.showCosts ?? ((u?.role || "child") !== "child") };
   const featBox = h("div", { class: "card" },
-    [["images", "fImages"], ["voice", "fVoice"], ["webSearch", "fWeb"], ["memory", "fMemory"], ["documents", "fDocs"], ["code", "fCode"], ["learningMode", "fLearning"], ["showCosts", "fCosts"], ["parentalView", "parentalView"]]
+    [["images", "fImages"], ["voice", "fVoice"], ["webSearch", "fWeb"], ["memory", "fMemory"], ["documents", "fDocs"], ["code", "fCode"], ["minecraftConsole", "fMinecraft"], ["learningMode", "fLearning"], ["showCosts", "fCosts"], ["parentalView", "parentalView"]]
       .map(([k, label]) => sw(t(label), feats[k], (e) => (feats[k] = e.target.checked))));
   const err = h("div", { class: "error-text" });
   const ov = overlay(isNew ? t("addPerson") : u.displayName, h("div", {},
@@ -1461,7 +1461,7 @@ async function editUser(u, listBox) {
       h("button", { class: "btn primary", onclick: async () => {
         err.textContent = "";
         const profile = { ...p, images: feats.images, voice: feats.voice, webSearch: feats.webSearch, memory: feats.memory, documents: feats.documents,
-          code: feats.code, parentalView: feats.parentalView, learningMode: feats.learningMode, showCosts: feats.showCosts, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, codeModel: f.codeModel.value || null, systemPrompt: f.systemPrompt.value };
+          code: feats.code, minecraftConsole: feats.minecraftConsole, parentalView: feats.parentalView, learningMode: feats.learningMode, showCosts: feats.showCosts, escalationModel: f.escalation.value, allowedModels: picker.value(), defaultModel: f.defaultModel.value || null, codeModel: f.codeModel.value || null, systemPrompt: f.systemPrompt.value };
         const body = { displayName: f.displayName.value, role: f.role.value, profile };
         if (f.password.value) body.password = f.password.value;
         if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();
@@ -1517,7 +1517,8 @@ async function familyTab() {
       field(t("codeModel"), sel("codeModel", (m) => m.out.includes("text"))),
       field(t("escalationModel"), sel("escalationModel", (m) => m.out.includes("text"))),
       field(t("retention"), inp("retentionDays", "number")),
-      field(t("webResults"), inp("webSearchMaxResults", "number"))),
+      field(t("webResults"), inp("webSearchMaxResults", "number")),
+      field(t("minecraftContainers"), inp("minecraftContainers"))),
     h("h3", { style: "margin-top:16px" }, t("mail")),
     h("div", { class: "card" }, sw(t("notifyBudget"), s.notifyOnBudget, (e) => (s.notifyOnBudget = e.target.checked))),
     h("div", { class: "grid2" }, field(t("threshold"), inp("budgetThreshold", "number")), field(t("accountWarn"), inp("accountWarnBelow", "number")), field(t("mailTo"), inp("mailRecipient", "email")),

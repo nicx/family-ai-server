@@ -20,6 +20,8 @@ public struct Profile: Codable, Sendable, Equatable {
     public var memory: Bool = true
     public var documents: Bool = true
     public var code: Bool = false
+    /// Darf im Programmier-Modus Befehle an die Konsole der freigegebenen Minecraft-Server senden (`GlobalSettings.minecraftContainers`).
+    public var minecraftConsole: Bool = false
     /// Children only: parents may read this child's chats.
     public var parentalView: Bool = false
     /// "" = family default, "off" = no escalation button, otherwise a model id.
@@ -55,6 +57,7 @@ public struct Profile: Codable, Sendable, Equatable {
         memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? d.memory
         documents = try c.decodeIfPresent(Bool.self, forKey: .documents) ?? d.documents
         code = try c.decodeIfPresent(Bool.self, forKey: .code) ?? d.code
+        minecraftConsole = try c.decodeIfPresent(Bool.self, forKey: .minecraftConsole) ?? d.minecraftConsole
         parentalView = try c.decodeIfPresent(Bool.self, forKey: .parentalView) ?? d.parentalView
         escalationModel = try c.decodeIfPresent(String.self, forKey: .escalationModel) ?? d.escalationModel
         learningMode = try c.decodeIfPresent(Bool.self, forKey: .learningMode)
@@ -172,6 +175,9 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
     public var escalationModel: String = "anthropic/claude-sonnet-5.5"
     /// Model for new coding chats (empty = same as for normal chats).
     public var codeModel: String = ""
+    /// Docker-Container der Minecraft-Server, an deren Konsole die KI Befehle senden darf (Komma oder Leerzeichen getrennt,
+    /// z. B. „mc-lobby, mc-survival“); leer = Funktion aus. Zusätzlich braucht die Person `Profile.minecraftConsole`.
+    public var minecraftContainers: String = ""
 
     public init() {}
 
@@ -205,6 +211,7 @@ public struct GlobalSettings: Codable, Sendable, Equatable {
         defaultModel = try v(.defaultModel, d.defaultModel)
         escalationModel = try v(.escalationModel, d.escalationModel)
         codeModel = try v(.codeModel, d.codeModel)
+        minecraftContainers = try v(.minecraftContainers, d.minecraftContainers)
     }
 }
 
