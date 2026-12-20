@@ -345,6 +345,9 @@ func describe(job Job, ws *Workspace) (string, string) {
 		if job.ChatTitle != "" {
 			t += "\n\n(Chat: " + job.ChatTitle + ")"
 		}
+		if a["wake"] != "" {
+			t += "\n\nDer Server schläft gerade und wird dafür geweckt (er schläft nach etwa 20 Minuten ohne Spieler wieder ein)."
+		}
 		return "Minecraft-Befehl senden", t + "\n\nDer Befehl läuft nicht auf diesem Computer, sondern auf dem Server der Familie."
 	case "run_command":
 		return "Befehl ausführen", head + "\nBefehl:\n" + a["command"]

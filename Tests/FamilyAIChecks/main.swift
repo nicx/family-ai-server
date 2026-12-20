@@ -43,6 +43,7 @@ struct FamilyAICoreTests {
         await t.testRunnerApprovalInChat()
         await t.testStreaming()
         await t.testWebFetchLive()
+        await t.testMinecraftWakeLive()
         print("\(checks) Prüfungen, \(failures) Fehler")
         exit(failures == 0 ? 0 : 1)
     }
@@ -619,6 +620,18 @@ struct FamilyAICoreTests {
         }
         let r = RunnerHub.JobResult(ok: true, output: "x")
         check(r.data == nil, "JobResult ohne Daten")
+    }
+
+    /// Nur mit FAMILY_AI_MC_WAKE=<Container>: weckt den Server wirklich (Live-Test, startet ihn für ~20 Min.) und sendet `list`.
+    func testMinecraftWakeLive() async {
+        guard let name = ProcessInfo.processInfo.environment["FAMILY_AI_MC_WAKE"] else { return }
+        let found = await MinecraftConsole.servers()
+        check(found?.contains(where: { $0.name == name }) == true, "Server gefunden: \(name)")
+        let w = await MinecraftConsole.wake(container: name)
+        check(w.ok, "geweckt: \(w.output)")
+        let r = await MinecraftConsole.send(container: name, command: "list")
+        check(r.ok && r.output.contains("players online"), "list: \(r.output)")
+        print("wake: \(w.output)\nlist: \(r.output)")
     }
 
     func testMinecraftConsole() {

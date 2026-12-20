@@ -34,6 +34,90 @@ enum MinecraftConsole {
         return c
     }
 
+    /// Weckt einen schlafenden Server und wartet, bis er bereit ist (höchstens ~3 Minuten). lazymc startet ihn, sobald sich jemand
+    /// einloggen will; dafür schickt der Server einen Login-Versuch an den lazymc-Port (Label `lazymc.port`, nur auf 127.0.0.1
+    /// veröffentlicht). Ein einfaches `docker start` bringt nichts: lazymc legt manuell gestartete Server sofort wieder schlafen.
+    /// Der Login-Versuch selbst wird vom Server abgewiesen (kein Spieler, nichts in der Welt).
+    static func wake(container: String) async -> (ok: Bool, output: String) {
+        await Task.detached { wakeSync(container: container) }.value
+    }
+
+    private static func wakeSync(container: String) -> (ok: Bool, output: String) {
+        do {
+            func state() -> (running: Bool, healthy: Bool) {
+                let r = docker(["inspect", "--format", "{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", container])
+                let t = (r?.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return (t.hasPrefix("true"), t.hasSuffix("healthy") && !t.hasSuffix("unhealthy") || (t == "true"))
+            }
+            if state().running && state().healthy { return (true, "läuft schon") }
+            if !state().running {
+                let lbl = docker(["inspect", "--format", "{{index .Config.Labels \"lazymc.port\"}}", container])?.output.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if let port = UInt16(lbl), let nc = ExternalTool.find("nc") {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: nc)
+                    p.arguments = ["-w", "5", "127.0.0.1", String(port)]
+                    let inp = Pipe()
+                    p.standardInput = inp
+                    p.standardOutput = FileHandle.nullDevice
+                    p.standardError = FileHandle.nullDevice
+                    guard (try? p.run()) != nil else { return (false, "Der Server konnte nicht geweckt werden (nc nicht startbar).") }
+                    let who = whitelistedPlayer(container: container)
+                    inp.fileHandleForWriting.write(loginAttempt(port: port, name: who.name, uuid: who.uuid))
+                    Thread.sleep(forTimeInterval: 3)
+                    try? inp.fileHandleForWriting.close()
+                    if p.isRunning { p.terminate() }
+                } else if docker(["start", container])?.status != 0 {
+                    return (false, "Der Server schläft und ließ sich nicht wecken (kein lazymc-Port, `docker start` schlug fehl).")
+                }
+            }
+            for i in 0..<45 {   // 45 × 4 s
+                Thread.sleep(forTimeInterval: 4)
+                let st = state()
+                if st.running && st.healthy { return (true, "geweckt") }
+                if i == 5 && !st.running {
+                    return (false, "lazymc hat den Server nicht gestartet (der Login-Versuch wurde abgewiesen). Ein Spieler muss ihn per Beitritt wecken.")
+                }
+            }
+            return (false, "Der Server wurde angestoßen, ist nach 3 Minuten aber noch nicht bereit. Später noch einmal versuchen.")
+        }
+    }
+
+    /// Name und UUID für den Login-Versuch: lazymc lässt bei aktiver Whitelist nur dort eingetragene Namen starten, deshalb der erste
+    /// Eintrag aus der whitelist.json des Servers (liegt im Datenordner, den Docker nach /data einbindet); sonst „lumi_wake“.
+    /// lazymc prüft nur den Namen; der Server selbst weist den Versuch ab (kein echter Spieler, keine Anmeldung bei Mojang).
+    static func whitelistedPlayer(container: String) -> (name: String, uuid: [UInt8]) {
+        let fallback = (name: "lumi_wake", uuid: [UInt8](repeating: 0x4c, count: 16))
+        guard let src = docker(["inspect", "--format", "{{range .Mounts}}{{if eq .Destination \"/data\"}}{{.Source}}{{end}}{{end}}", container])?.output
+                .trimmingCharacters(in: .whitespacesAndNewlines), !src.isEmpty,
+              let data = FileManager.default.contents(atPath: src + "/whitelist.json"),
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let first = list.first, let name = first["name"] as? String, let id = first["uuid"] as? String else { return fallback }
+        let hex = id.replacingOccurrences(of: "-", with: "")
+        guard hex.count == 32, !name.isEmpty, name.count <= 16 else { return fallback }
+        var bytes: [UInt8] = []
+        var i = hex.startIndex
+        while i < hex.endIndex {
+            let j = hex.index(i, offsetBy: 2)
+            guard let b = UInt8(hex[i..<j], radix: 16) else { return fallback }
+            bytes.append(b); i = j
+        }
+        return (name, bytes)
+    }
+
+    /// Handshake (Zustand „Login“) + Login-Start – genug, damit lazymc den Server startet.
+    static func loginAttempt(port: UInt16, name: String = "lumi_wake", uuid: [UInt8] = [UInt8](repeating: 0x4c, count: 16)) -> Data {
+        func varint(_ n: Int) -> [UInt8] {
+            var n = n, out: [UInt8] = []
+            repeat { var b = UInt8(n & 0x7f); n >>= 7; if n != 0 { b |= 0x80 }; out.append(b) } while n != 0
+            return out
+        }
+        func string(_ s: String) -> [UInt8] { varint(s.utf8.count) + Array(s.utf8) }
+        func packet(_ body: [UInt8]) -> [UInt8] { varint(body.count) + body }
+        let handshake = packet(varint(0) + varint(767) + string("127.0.0.1") + [UInt8(port >> 8), UInt8(port & 0xff)] + varint(2))
+        let login = packet(varint(0) + string(name) + uuid)
+        return Data(handshake + login)
+    }
+
     /// Sendet den Befehl und liefert die neuen Logzeilen der folgenden Sekunden (ohne Shell: Argumente gehen einzeln an Docker).
     static func send(container: String, command: String) async -> (ok: Bool, output: String) {
         await Task.detached { sendSync(container: container, command: command) }.value
