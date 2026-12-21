@@ -118,6 +118,11 @@ public final class ChatEngine: Sendable {
     /// models, the automatic cache breakpoint (otherwise OpenRouter only caches them under some tool setups) plus a fixed
     /// provider order: every provider has its own cache, so switching between them pays the whole history again.
     /// The others stay available as fallback (`allow_fallbacks` is on by default).
+    /// Fotos abschreiben und als LERNMATERIAL mitschicken: nur im Lernmodus und nicht in Programmier-Chats.
+    public static func usesTranscripts(user: User, mode: String) -> Bool {
+        user.profile.learning(role: user.role) && mode != "code"
+    }
+
     public static func cacheHints(model: String, chatId: String) -> [String: Any] {
         var h: [String: Any] = ["session_id": "c" + pseudonym(chatId)]
         if model.hasPrefix("anthropic/") || model.hasPrefix("~anthropic/") {
@@ -511,13 +516,15 @@ public final class ChatEngine: Sendable {
                     fullSystem += "\n\nDATEIVERZEICHNIS der zusammengefassten Nachrichten (vom Programm erzeugt, die file_ids sind genau; file_ids im Text der Notizen können fehlerhaft sein, nur dieses Verzeichnis gilt; bei gleichem Namen steht die neueste Datei). Wenn die Person eine Seite oder ein Foto aus dem früheren Verlauf meint, sieh sie dir mit view_image an, statt sie neu zu verlangen oder zu raten:\n\(index)"
                 }
             }
-            if user.profile.learning(role: user.role) {
+            // Abschriften nur im normalen Chat: Beim Programmieren sind Fotos Bildschirmfotos, und jede neue Abschrift im
+            // Systemtext macht den Prompt-Cache ungültig.
+            var visual = Set<String>()
+            if Self.usesTranscripts(user: user, mode: chat.mode) {
                 await ImageTranscripts.ensure(store: store, router: router, key: key, history: history, user: Self.pseudonym(user.id))
                 let material = await ImageTranscripts.section(store: store, history: history)
                 if !material.isEmpty { fullSystem += "\n\n" + material }
+                visual = await ImageTranscripts.visualNames(store: store, history: history)
             }
-            var visual = Set<String>()
-            if user.profile.learning(role: user.role) { visual = await ImageTranscripts.visualNames(store: store, history: history) }
             var messages = await buildMessages(system: fullSystem, history: comp.live, language: settings.language,
                                                allHistory: history, visualNames: visual)
             let toolDefs = tools(user: user, settings: settings, hasDocs: !docs.isEmpty, codeDevice: codeDevice, modelSupportsTools: supportsTools,

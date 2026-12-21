@@ -651,6 +651,11 @@ struct FamilyAICoreTests {
         let back = json.flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
         check(back?.minecraftConsole == true, "Profil-Schalter bleibt erhalten")
         check((try? JSONDecoder().decode(Profile.self, from: Data("{}".utf8)))?.minecraftConsole == false, "alte Profile: aus")
+        var kid = Profile()
+        kid.learningMode = true
+        let user = User(id: "u", username: "u", displayName: "U", role: .child, profile: kid, createdAt: 0, disabled: false)
+        check(ChatEngine.usesTranscripts(user: user, mode: "chat"), "Lernmodus: Abschriften im Chat")
+        check(!ChatEngine.usesTranscripts(user: user, mode: "code"), "keine Abschriften beim Programmieren")
     }
 
     func testDownscaledJPEG() {
