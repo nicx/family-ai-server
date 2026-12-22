@@ -629,8 +629,14 @@ public final class FamilyServer: Sendable {
             }
             await running.end(chat.id)
             // Kontoguthaben im Blick behalten (nach 402 sofort); nebenher, damit eine Mail nichts aufhält.
-            let rejected = final?.meta.error?.hasPrefix("OpenRouter 402") == true
-            Task { await budget.checkAccount(rejected: rejected) }
+            let error = final?.meta.error ?? ""
+            let noCredit = error.hasPrefix("OpenRouter 402")
+            // Ein erschöpftes Schlüssel-Limit meldet OpenRouter auch als 403 („Key limit exceeded“)
+            let noBudget = noCredit || (error.hasPrefix("OpenRouter 403") && error.lowercased().contains("limit"))
+            Task {
+                await budget.checkAccount(rejected: noCredit)
+                await budget.checkUser(user, rejected: noBudget)
+            }
             if let final { cont.yield(Self.sse(ChatEvent.done(final).json)) }
             if makeTitle, let first = userMessage?.content, !first.isEmpty,
                let title = await engine.makeTitle(user: user, chat: chat, firstMessage: first),

@@ -426,6 +426,12 @@ struct FamilyAICoreTests {
         check(BudgetMonitor.accountLevel(remaining: 0.3, warnBelow: 3, rejected: false) == 2, "nearly empty")
         check(BudgetMonitor.accountLevel(remaining: 0.51, warnBelow: 3, rejected: true) == 2, "rejected while low = used up")
         check(BudgetMonitor.accountLevel(remaining: 17, warnBelow: 3, rejected: true) == 0, "rejection with enough credit is not the account")
+        func key(_ rest: Double, _ rejected: Bool = false) -> Int { BudgetMonitor.keyLevel(limit: 30, remaining: rest, threshold: 0.8, rejected: rejected) }
+        check(key(10) == 0 && key(5) == 1, "Budget: unter der Schwelle nichts, darüber Warnung")
+        check(key(0) == 2 && key(-0.2) == 2, "Budget aufgebraucht")
+        check(key(0.3) == 2, "praktisch leer = aufgebraucht")
+        check(key(3, true) == 2, "abgelehnt über der Schwelle = aufgebraucht")
+        check(key(20, true) == 0, "Ablehnung mit viel Rest liegt nicht am Schlüssel")
     }
 
     func testSettingsDefaults() {

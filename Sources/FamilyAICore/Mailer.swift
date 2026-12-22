@@ -103,6 +103,7 @@ public actor BudgetMonitor {
     private var fetched: [String: Date] = [:]
     private var accountChecked: Date?
     private var accountBusy = false
+    private var evaluating: Set<String> = []
 
     public init(store: Store, router: OpenRouter, keys: KeyStore) {
         self.store = store
@@ -187,17 +188,37 @@ public actor BudgetMonitor {
         }
     }
 
-    private func evaluate(user: User, status: OpenRouter.KeyStatus, settings: GlobalSettings) async {
-        guard let limit = status.limit, limit > 0, let remaining = status.remaining else { return }
+    /// 0 = in Ordnung, 1 = Warnschwelle erreicht, 2 = (praktisch) aufgebraucht. OpenRouter reserviert jede Antwort im Voraus
+    /// und lehnt schon mit ein paar Cent Rest ab; „genau 100 %“ wird deshalb oft nie erreicht.
+    public static func keyLevel(limit: Double, remaining: Double, threshold: Double, rejected: Bool) -> Int {
         let fraction = (limit - remaining) / limit
-        let threshold = Double(settings.budgetThreshold) / 100
-        let level = fraction >= 1 ? 2 : (fraction >= threshold ? 1 : 0)
+        if remaining <= 0 || (fraction >= threshold && (remaining < 0.5 || rejected)) { return 2 }
+        return fraction >= threshold ? 1 : 0
+    }
+
+    /// Nach jeder Antwort: das Budget dieser Person prüfen; `rejected` = die Anfrage wurde wegen Geld abgelehnt.
+    public func checkUser(_ user: User, rejected: Bool = false) async {
+        guard let settings = try? await store.settings(),
+              let status = rejected ? await refresh(userId: user.id) : await recent(userId: user.id) else { return }
+        await evaluate(user: user, status: status, settings: settings, rejected: rejected)
+    }
+
+    private func evaluate(user: User, status: OpenRouter.KeyStatus, settings: GlobalSettings, rejected: Bool = false) async {
+        guard let limit = status.limit, limit > 0, let remaining = status.remaining else { return }
+        // Nicht zweimal gleichzeitig (stündliche Prüfung und Antwort), sonst zwei Mails
+        guard !evaluating.contains(user.id) else { return }
+        evaluating.insert(user.id)
+        defer { evaluating.remove(user.id) }
+        let fraction = (limit - remaining) / limit
+        let level = Self.keyLevel(limit: limit, remaining: remaining, threshold: Double(settings.budgetThreshold) / 100, rejected: rejected)
         let metaKey = "budget.level.\(user.id)"
         let notified = Int((try? await store.meta(metaKey)) ?? "0") ?? 0
         if level == 0 {
             if notified != 0 { try? await store.setMeta(metaKey, "0") }
             return
         }
+        // Limit angehoben (wieder spürbar Geld da): beim nächsten Aufbrauchen erneut melden
+        if level < notified && remaining >= 1 { try? await store.setMeta(metaKey, String(level)) }
         guard level > notified else { return }
         if settings.notifyOnBudget && !settings.mailRecipient.isEmpty {
             let pct = Int((fraction * 100).rounded())
@@ -208,7 +229,7 @@ public actor BudgetMonitor {
                 : "\(settings.aiName): \(user.displayName) hat \(pct) % des Budgets verbraucht"
             let body = "\(user.displayName): \(used) $ von \(lim) $ verbraucht (\(pct) %).\nZurücksetzen: \(status.reset ?? "nie")\n\n" +
                 (level == 2 ? "OpenRouter lehnt weitere Anfragen ab, bis das Limit zurückgesetzt oder erhöht wird."
-                            : "Bei 100 % sperrt OpenRouter den Schlüssel bis zum nächsten Zurücksetzen.")
+                            : "Ist es aufgebraucht, kommt eine zweite Mail; OpenRouter sperrt den Schlüssel dann bis zum nächsten Zurücksetzen.")
             let failure = await Mailer.send(settings.mailAccount(keys: keys), sender: settings.mailFrom,
                                             recipient: settings.mailRecipient, subject: subject, body: body)
             guard failure == nil else { return } // retry next round
